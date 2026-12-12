@@ -798,17 +798,54 @@ private:
     }
 };
 
-// Pantalla táctil de la CoreS3 (FT6336, 0x38): toque corto = hablar, mantener = caricia
-class Ft6336 : public I2cDevice {
+// Lecturas I2C que no tumban el robot si un sensor falla (I2cDevice aborta en cualquier error)
+class SafeI2c : public I2cDevice {
 public:
-    Ft6336(i2c_master_bus_handle_t i2c_bus, uint8_t addr) : I2cDevice(i2c_bus, addr) {
-        ESP_LOGI("Jarvis", "FT6336 chip id 0x%02X", ReadReg(0xA3));
+    SafeI2c(i2c_master_bus_handle_t bus, uint8_t addr) : I2cDevice(bus, addr) {}
+    static bool Present(i2c_master_bus_handle_t bus, uint8_t addr) {
+        return i2c_master_probe(bus, addr, 50) == ESP_OK;
     }
+
+protected:
+    bool Read(uint8_t reg, uint8_t* buf, size_t len) {
+        return i2c_master_transmit_receive(i2c_device_, &reg, 1, buf, len, 50) == ESP_OK;
+    }
+    bool Write(uint8_t reg, uint8_t value) {
+        uint8_t b[2] = {reg, value};
+        return i2c_master_transmit(i2c_device_, b, 2, 50) == ESP_OK;
+    }
+};
+
+// Pantalla táctil de la CoreS3 (FT6336, 0x38): toque corto = hablar, mantener = caricia
+class Ft6336 : public SafeI2c {
+public:
+    explicit Ft6336(i2c_master_bus_handle_t bus) : SafeI2c(bus, 0x38) {}
     int Touches() {
-        uint8_t b[6] = {};
-        ReadRegs(0x02, b, 6);
-        return b[0] & 0x0F;
+        uint8_t b = 0;
+        return Read(0x02, &b, 1) ? (b & 0x0F) : 0;
     }
+};
+
+// Sensor de proximidad de la CoreS3 (LTR-553, 0x23): sabe cuándo te acercas
+class Ltr553 : public SafeI2c {
+public:
+    explicit Ltr553(i2c_master_bus_handle_t bus) : SafeI2c(bus, 0x23) {
+        uint8_t id = 0;
+        ok_ = Read(0x86, &id, 1) && (id >> 4) == 0x9;
+        if (ok_) {
+            Write(0x81, 0x03);  // PS activo
+            Write(0x84, 0x02);  // una medida cada 100 ms
+        }
+    }
+    bool ok() const { return ok_; }
+    int Proximity() {
+        uint8_t b[2] = {};
+        if (!Read(0x8D, b, 2)) return -1;
+        return ((b[1] & 0x07) << 8) | b[0];
+    }
+
+private:
+    bool ok_ = false;
 };
 
 // Aro de 12 LEDs de la base: color según lo que hace Jarvis
@@ -935,6 +972,7 @@ private:
     NeckAnimator* neck_animator_ = nullptr;
     LedRing* led_ring_ = nullptr;
     Ft6336* touch_ = nullptr;
+    Ltr553* proximity_ = nullptr;
     esp_timer_handle_t touch_timer_ = nullptr;
     StudyScreens* study_screens_ = nullptr;
     WeatherScreen* weather_screen_ = nullptr;
@@ -1524,7 +1562,11 @@ public:
     }
 
     void InitializeTouch() {
-        touch_ = new Ft6336(i2c_bus_, 0x38);
+        if (!SafeI2c::Present(i2c_bus_, 0x38)) {
+            ESP_LOGW(TAG, "touch panel not found");
+            return;
+        }
+        touch_ = new Ft6336(i2c_bus_);
         esp_timer_create_args_t args = {
             .callback = [](void* arg) { static_cast<StackChanBoard*>(arg)->PollTouch(); },
             .arg = this,
@@ -1534,6 +1576,61 @@ public:
         };
         ESP_ERROR_CHECK(esp_timer_create(&args, &touch_timer_));
         ESP_ERROR_CHECK(esp_timer_start_periodic(touch_timer_, 40 * 1000));
+    }
+
+    // Te saluda cuando te acercas, si llevaba un rato solo y está en reposo
+    void InitializeProximity() {
+        if (!SafeI2c::Present(i2c_bus_, 0x23)) {
+            ESP_LOGW(TAG, "proximity sensor not found");
+            return;
+        }
+        proximity_ = new Ltr553(i2c_bus_);
+        if (!proximity_->ok()) {
+            ESP_LOGW(TAG, "proximity sensor not found");
+            delete proximity_;
+            proximity_ = nullptr;
+            return;
+        }
+        xTaskCreate([](void* arg) {
+            auto* self = static_cast<StackChanBoard*>(arg);
+            int baseline = -1, near_count = 0;
+            int64_t last_greet = -1000000, far_since = 0;
+            bool is_near = false;
+            while (true) {
+                vTaskDelay(pdMS_TO_TICKS(300));
+                const int v = self->proximity_->Proximity();
+                if (v < 0) continue;
+                const int64_t now = esp_timer_get_time() / 1000000;
+                if (baseline < 0) baseline = v;
+                if (!is_near) baseline = (baseline * 15 + v) / 16;  // se adapta a la luz y al entorno
+                const bool close = v > baseline + 250;
+                near_count = close ? near_count + 1 : 0;
+                if (!is_near && near_count >= 2) {
+                    is_near = true;
+                    const bool alone_long = now - far_since > 180;
+                    if (alone_long && now - last_greet > 300 &&
+                        Application::GetInstance().GetDeviceState() == kDeviceStateIdle) {
+                        last_greet = now;
+                        self->Greet();
+                    }
+                } else if (is_near && !close) {
+                    is_near = false;
+                    far_since = now;
+                }
+            }
+        }, "jarvis_prox", 3072, this, 2, nullptr);
+    }
+
+    void Greet() {
+        static const char* kHello[] = {"¡Hola! Aquí estoy.", "¡Ey! Ya has vuelto.", "¡Hombre! ¿Qué tal?",
+                                       "Te estaba esperando."};
+        const char* msg = kHello[esp_random() % 4];
+        Application::GetInstance().Schedule([this, msg]() {
+            display_->SetEmotion("happy");
+            display_->SetChatMessage("system", msg);
+        });
+        if (neck_animator_ != nullptr) neck_animator_->Gesture("centro");
+        if (led_ring_ != nullptr) led_ring_->Pet();
     }
 
     void InitializeJarvisNeckTools() {
@@ -1568,6 +1665,7 @@ public:
     void InitializeJarvis() {
         led_ring_ = new LedRing(py32_);
         InitializeTouch();
+        InitializeProximity();
         InitializeJarvisNeckTools();
         static_cast<SparkBotDisplay*>(display_)->RegisterTools();
         study_screens_ = new StudyScreens(display_);
