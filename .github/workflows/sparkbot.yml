@@ -9,6 +9,7 @@ on:
       - '.github/workflows/base_jarvis.yml'
       - 'main/boards/m5stack/stackchan-jarvis/**'
       - '.github/workflows/stackchan.yml'
+      - 'tools/servidor_jarvis/**'
   workflow_dispatch:
 
 jobs:
