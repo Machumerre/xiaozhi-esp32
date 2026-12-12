@@ -26,7 +26,7 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
           printf '#pragma once\n#define GEMINI_API_KEY "%s"\n#define GROQ_API_KEY "%s"\n' \
-            "$GEMINI_API_KEY" "$GROQ_API_KEY" > main/boards/espressif/m5stack/stackchan-jarvis/secrets.h
+            "$GEMINI_API_KEY" "$GROQ_API_KEY" > main/boards/m5stack/stackchan-jarvis/secrets.h
 
       - name: Build StackChan Jarvis
         shell: bash
