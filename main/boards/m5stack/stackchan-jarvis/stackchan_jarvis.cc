@@ -497,6 +497,26 @@ public:
         return WriteBitWideSafe(REG_GPIO_DRV_L, REG_GPIO_DRV_H, pin, open_drain);
     }
 
+    // Jarvis: aro de LEDs de la base. El PY32 tiene su propio motor WS2812: se escribe el color
+    // de cada LED en su RAM (RGB565, little endian) y se le pide que lo saque (bit 6 de LED_CFG).
+    static constexpr uint8_t LED_DATA_PIN = 13;
+    bool InitLeds() {
+        bool ok = SetDirection(LED_DATA_PIN, true);
+        ok = SetDriveMode(LED_DATA_PIN, false) && ok;
+        return ok;
+    }
+    bool SetLeds(const uint16_t* rgb565, uint8_t count) {
+        if (count == 0 || count > 32) return false;
+        uint8_t buf[1 + 2 * 32];
+        buf[0] = REG_LED_RAM_START;
+        for (uint8_t i = 0; i < count; ++i) {
+            buf[1 + 2 * i] = static_cast<uint8_t>(rgb565[i] & 0xFF);
+            buf[2 + 2 * i] = static_cast<uint8_t>(rgb565[i] >> 8);
+        }
+        if (!SafeWriteRaw(buf, 1 + 2 * count)) return false;
+        return SafeWriteReg(REG_LED_CFG, static_cast<uint8_t>((count & 0x3F) | 0x40));
+    }
+
 
 private:
     // Owned device handle (NOT inherited from I2cDevice — see class comment).
@@ -626,6 +646,24 @@ public:
                     nullptr);
     }
 
+    // Gestos pedidos por nombre (herramienta self.neck.gesture)
+    bool Gesture(const std::string& name) {
+        int g = kNone;
+        if (name == "asentir") g = kNod;
+        else if (name == "negar") g = kShake;
+        else if (name == "mirar_izquierda") g = kLookLeft;
+        else if (name == "mirar_derecha") g = kLookRight;
+        else if (name == "mirar_arriba") g = kLookUp;
+        else if (name == "centro") g = kCenter;
+        else if (name == "bailar") g = kDance;
+        else if (name == "ladear") g = kTilt;
+        else if (name == "sorpresa") g = kSurprise;
+        if (g == kNone || queue_ == nullptr) return false;
+        g_neck_manual_ms = 0;  // un gesto pedido manda sobre la pausa de movimientos automáticos
+        xQueueSend(queue_, &g, 0);
+        return true;
+    }
+
     void OnEmotion(const char* emotion) {
         if (emotion == nullptr || queue_ == nullptr) return;
         int g = GestureFor(emotion);
@@ -637,7 +675,9 @@ public:
     }
 
 private:
-    enum { kNone, kNod, kShake, kSad, kSurprise, kThink, kTilt, kSleepy };
+    enum { kNone, kNod, kShake, kSad, kSurprise, kThink, kTilt, kSleepy, kLookLeft, kLookRight, kLookUp,
+           kCenter, kDance };
+    DeviceState last_state_ = kDeviceStateUnknown;
     ServoNeck* neck_;
     QueueHandle_t queue_ = nullptr;
     int last_gesture_ = kNone;
@@ -692,6 +732,27 @@ private:
             case kSleepy:
                 Move(y, BOOT_INIT_PITCH_DEG, 1800, 0);
                 break;
+            case kLookLeft:
+                Move(-45, 12, 700, 0);
+                break;
+            case kLookRight:
+                Move(45, 12, 700, 0);
+                break;
+            case kLookUp:
+                Move(y, 40, 600, 0);
+                break;
+            case kCenter:
+                Move(0, 10, 700, 0);
+                break;
+            case kDance:
+                for (int i = 0; i < 4; ++i) {
+                    Move(-30, 22, 300, 0);
+                    Move(0, 8, 250, 0);
+                    Move(30, 22, 300, 0);
+                    Move(0, 8, 250, 0);
+                }
+                Move(0, 10, 500, 0);
+                break;
         }
         next_wander_ms_ = Now() + 8000;
     }
@@ -713,14 +774,111 @@ private:
         neck_->StartMove(Rand(-28, 28), Rand(BOOT_INIT_PITCH_DEG, 16), Rand(1200, 2200));
     }
 
+    // Al empezar a escucharte, te mira (de frente y un poco hacia arriba)
+    void FollowState() {
+        DeviceState st = Application::GetInstance().GetDeviceState();
+        if (st == last_state_) return;
+        if (st == kDeviceStateListening && !Manual() && neck_->torque_on()) {
+            neck_->StartMove(0, 12, 500);
+            next_wander_ms_ = Now() + 20000;
+        }
+        last_state_ = st;
+    }
+
     void Run() {
         while (true) {
             int g = kNone;
-            if (xQueueReceive(queue_, &g, pdMS_TO_TICKS(250)) == pdTRUE) {
+            if (xQueueReceive(queue_, &g, pdMS_TO_TICKS(200)) == pdTRUE) {
                 Play(g);
             } else {
+                FollowState();
                 Wander();
             }
+        }
+    }
+};
+
+// Pantalla táctil de la CoreS3 (FT6336, 0x38): toque corto = hablar, mantener = caricia
+class Ft6336 : public I2cDevice {
+public:
+    Ft6336(i2c_master_bus_handle_t i2c_bus, uint8_t addr) : I2cDevice(i2c_bus, addr) {
+        ESP_LOGI("Jarvis", "FT6336 chip id 0x%02X", ReadReg(0xA3));
+    }
+    int Touches() {
+        uint8_t b[6] = {};
+        ReadRegs(0x02, b, 6);
+        return b[0] & 0x0F;
+    }
+};
+
+// Aro de 12 LEDs de la base: color según lo que hace Jarvis
+class LedRing {
+public:
+    static constexpr int kCount = 12;
+    enum class Mode { kAuto, kPet, kDance };
+
+    explicit LedRing(Py32IoExpander* py32) : py32_(py32) {
+        if (py32_ == nullptr || !py32_->InitLeds()) {
+            py32_ = nullptr;
+            ESP_LOGW("Jarvis", "LED ring unavailable");
+            return;
+        }
+        xTaskCreate([](void* arg) { static_cast<LedRing*>(arg)->Run(); }, "led_ring", 3072, this, 2, nullptr);
+    }
+    void Pet() { mode_until_ms_ = Now() + 2500; mode_ = Mode::kPet; }
+    void Dance(uint32_t ms) { mode_until_ms_ = Now() + ms; mode_ = Mode::kDance; }
+    void SetEnabled(bool on) { enabled_ = on; }
+    bool enabled() const { return enabled_; }
+
+private:
+    Py32IoExpander* py32_;
+    std::atomic<Mode> mode_{Mode::kAuto};
+    std::atomic<uint32_t> mode_until_ms_{0};
+    std::atomic<bool> enabled_{true};
+
+    static uint32_t Now() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
+    static uint16_t Rgb(int r, int g, int b) {
+        r = r < 0 ? 0 : (r > 255 ? 255 : r); g = g < 0 ? 0 : (g > 255 ? 255 : g); b = b < 0 ? 0 : (b > 255 ? 255 : b);
+        return static_cast<uint16_t>(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+    }
+    static uint16_t Scale(int r, int g, int b, float k) { return Rgb((int)(r * k), (int)(g * k), (int)(b * k)); }
+    static uint16_t Hue(float h, float k) {
+        h = h - (int)h; float x = h * 6; int i = (int)x; float f = x - i;
+        float r = 0, g = 0, b = 0;
+        switch (i % 6) { case 0: r = 1; g = f; break; case 1: r = 1 - f; g = 1; break; case 2: g = 1; b = f; break;
+                         case 3: g = 1 - f; b = 1; break; case 4: r = f; b = 1; break; default: r = 1; b = 1 - f; }
+        return Rgb((int)(r * 255 * k), (int)(g * 255 * k), (int)(b * 255 * k));
+    }
+
+    void Run() {
+        uint16_t px[kCount], last[kCount] = {};
+        bool first = true;
+        while (true) {
+            const float t = Now() / 1000.0f;
+            if (mode_ != Mode::kAuto && Now() > mode_until_ms_) mode_ = Mode::kAuto;
+            const auto state = Application::GetInstance().GetDeviceState();
+            time_t tt = time(nullptr);
+            struct tm lt;
+            localtime_r(&tt, &lt);
+            const bool night = lt.tm_year > 100 && (lt.tm_hour >= 23 || lt.tm_hour < 8);
+            for (int i = 0; i < kCount; ++i) {
+                uint16_t c = 0;
+                if (!enabled_) c = 0;
+                else if (mode_ == Mode::kDance) c = Hue(t * 0.5f + i / (float)kCount, 0.6f);
+                else if (mode_ == Mode::kPet) c = Scale(255, 70, 150, 0.35f + 0.25f * sinf(t * 6));
+                else if (state == kDeviceStateListening) c = Scale(60, 140, 255, 0.35f + 0.2f * sinf(t * 5));
+                else if (state == kDeviceStateSpeaking) c = Scale(95, 227, 255, 0.2f + 0.4f * fabsf(sinf(t * 9 + i * 0.6f)));
+                else if (state == kDeviceStateConnecting) c = ((int)(t * 12) % kCount == i) ? Rgb(180, 120, 255) : Rgb(8, 4, 12);
+                else if (state == kDeviceStateWifiConfiguring) c = Scale(255, 170, 40, 0.3f + 0.2f * sinf(t * 3));
+                else if (night) c = 0;
+                else c = Scale(95, 227, 255, 0.04f + 0.05f * (0.5f + 0.5f * sinf(t * 1.3f + i * 0.4f)));
+                px[i] = c;
+            }
+            if (first || memcmp(px, last, sizeof(px)) != 0) {
+                if (py32_->SetLeds(px, kCount)) memcpy(last, px, sizeof(px));
+                first = false;
+            }
+            vTaskDelay(pdMS_TO_TICKS(80));
         }
     }
 };
@@ -775,6 +933,9 @@ private:
     Display* display_;
     EspVideo* camera_;
     NeckAnimator* neck_animator_ = nullptr;
+    LedRing* led_ring_ = nullptr;
+    Ft6336* touch_ = nullptr;
+    esp_timer_handle_t touch_timer_ = nullptr;
     StudyScreens* study_screens_ = nullptr;
     WeatherScreen* weather_screen_ = nullptr;
     AlarmScreen* alarm_screen_ = nullptr;
@@ -1327,7 +1488,87 @@ public:
 
     // Lo mismo que lleva el Jarvis del SparkBot: modo noche, estudio, tiempo, alarmas, agenda,
     // compañero (nivel, racha, memoria), experto (Gemini) y navegador
+    // Toque corto en la pantalla: empezar/parar de hablar. Mantener el dedo: caricia.
+    void PollTouch() {
+        static bool down = false;
+        static int64_t start_ms = 0;
+        static bool petted = false;
+        const int64_t now = esp_timer_get_time() / 1000;
+        const int n = touch_->Touches();
+        if (n > 0 && !down) {
+            down = true;
+            start_ms = now;
+            petted = false;
+        } else if (n > 0 && down && !petted && now - start_ms > 700) {
+            petted = true;
+            Pet();
+        } else if (n == 0 && down) {
+            down = false;
+            if (!petted && now - start_ms < 500) {
+                auto& app = Application::GetInstance();
+                if (app.GetDeviceState() == kDeviceStateStarting) {
+                    EnterWifiConfigMode();
+                    return;
+                }
+                app.ToggleChatState();
+            }
+        }
+    }
+
+    void Pet() {
+        Application::GetInstance().Schedule([this]() {
+            display_->SetEmotion("loving");
+            display_->SetChatMessage("system", "Mmm... qué gusto");
+        });
+        if (led_ring_ != nullptr) led_ring_->Pet();
+    }
+
+    void InitializeTouch() {
+        touch_ = new Ft6336(i2c_bus_, 0x38);
+        esp_timer_create_args_t args = {
+            .callback = [](void* arg) { static_cast<StackChanBoard*>(arg)->PollTouch(); },
+            .arg = this,
+            .dispatch_method = ESP_TIMER_TASK,
+            .name = "jarvis_touch",
+            .skip_unhandled_events = true,
+        };
+        ESP_ERROR_CHECK(esp_timer_create(&args, &touch_timer_));
+        ESP_ERROR_CHECK(esp_timer_start_periodic(touch_timer_, 40 * 1000));
+    }
+
+    void InitializeJarvisNeckTools() {
+        auto& mcp = McpServer::GetInstance();
+        mcp.AddTool("self.neck.gesture",
+                    "Hacer un gesto con la cabeza: asentir, negar, ladear, sorpresa, mirar_izquierda, "
+                    "mirar_derecha, mirar_arriba, centro o bailar (bailar también enciende el arcoíris "
+                    "en el aro de luces).",
+                    PropertyList({Property("gesto", kPropertyTypeString)}),
+                    [this](const PropertyList& p) -> ToolResult {
+                        if (neck_animator_ == nullptr) {
+                            return std::unexpected("el cuello no está disponible");
+                        }
+                        std::string g = p["gesto"].value<std::string>();
+                        if (!neck_animator_->Gesture(g)) {
+                            return std::unexpected("gesto desconocido");
+                        }
+                        if (g == "bailar" && led_ring_ != nullptr) led_ring_->Dance(5000);
+                        return true;
+                    });
+        mcp.AddTool("self.leds.set_enabled", "Encender o apagar el aro de luces de la base.",
+                    PropertyList({Property("encendido", kPropertyTypeBoolean)}),
+                    [this](const PropertyList& p) -> ToolResult {
+                        if (led_ring_ == nullptr) {
+                            return std::unexpected("el aro de luces no está disponible");
+                        }
+                        led_ring_->SetEnabled(p["encendido"].value<bool>());
+                        return true;
+                    });
+    }
+
     void InitializeJarvis() {
+        led_ring_ = new LedRing(py32_);
+        InitializeTouch();
+        InitializeJarvisNeckTools();
         static_cast<SparkBotDisplay*>(display_)->RegisterTools();
         study_screens_ = new StudyScreens(display_);
         study_screens_->RegisterTools();
