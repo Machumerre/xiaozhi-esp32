@@ -20,6 +20,7 @@
 #include <atomic>          // the power-save pin, written by tool calls and read on app tasks
 #include <ctime>
 #include <cstring>
+#include <functional>
 #include <esp_random.h>
 #include <freertos/queue.h>
 #include "settings.h"
@@ -866,6 +867,7 @@ public:
     void Dance(uint32_t ms) { mode_until_ms_ = Now() + ms; mode_ = Mode::kDance; }
     void SetEnabled(bool on) { enabled_ = on; }
     bool enabled() const { return enabled_; }
+    std::function<bool()> alarm_ringing;  // si suena una alarma, los LED hacen de amanecer aunque sea de noche
 
 private:
     Py32IoExpander* py32_;
@@ -901,6 +903,7 @@ private:
             for (int i = 0; i < kCount; ++i) {
                 uint16_t c = 0;
                 if (!enabled_) c = 0;
+                else if (alarm_ringing && alarm_ringing()) c = ((int)(t * 2) % 2) ? Scale(255, 120, 30, 0.9f) : Scale(255, 60, 20, 0.25f);
                 else if (mode_ == Mode::kDance) c = Hue(t * 0.5f + i / (float)kCount, 0.6f);
                 else if (mode_ == Mode::kPet) c = Scale(255, 70, 150, 0.35f + 0.25f * sinf(t * 6));
                 else if (state == kDeviceStateListening) c = Scale(60, 140, 255, 0.35f + 0.2f * sinf(t * 5));
@@ -1537,6 +1540,12 @@ public:
             down = true;
             start_ms = now;
             petted = false;
+            // Si suena la alarma, tocar la pantalla la apaga (y da los buenos días)
+            if (alarm_screen_ != nullptr && alarm_screen_->IsRinging()) {
+                petted = true;  // que este toque no haga nada más
+                Application::GetInstance().Schedule([this]() { alarm_screen_->Dismiss(true); });
+                return;
+            }
         } else if (n > 0 && down && !petted && now - start_ms > 700) {
             petted = true;
             Pet();
@@ -1674,6 +1683,7 @@ public:
         weather_screen_->RegisterTools();
         alarm_screen_ = new AlarmScreen(display_);
         alarm_screen_->RegisterTools();
+        if (led_ring_ != nullptr) led_ring_->alarm_ringing = [this]() { return alarm_screen_->IsRinging(); };
         agenda_screen_ = new AgendaScreen(display_);
         agenda_screen_->RegisterTools();
         Companion::Get().RegisterTools();
