@@ -29,6 +29,7 @@
 #include "study_screens.h"
 #include "weather_screen.h"
 #include "alarm_screen.h"
+#include "tool_group.h"
 #include "agenda_screen.h"
 #include "companion.h"
 #include "expert_ai.h"
@@ -1217,11 +1218,12 @@ private:
     // with ok:false because the older callback signature had nowhere to put a failure, and that
     // is how a refused face reported success for weeks (D-476).
     void InitializeNeckTools() {
-        auto& mcp_server = McpServer::GetInstance();
+        // Todo el cuerpo (cuello, gestos y luces) en una sola herramienta: xiaozhi.me admite pocas
+        ToolGroup mcp_server("self.body", "Cuerpo del robot: cuello (giro y cabeceo), gestos con la cabeza y aro de luces.");
 
 
         mcp_server.AddTool(
-            "self.neck.get_angles",
+            "self.body.get_angles",
             "Where the head is now: yaw (horizontal, negative is left) and pitch (vertical, "
             "larger is further up), both in degrees, plus whether a move is still in progress.",
             PropertyList(),
@@ -1238,7 +1240,7 @@ private:
             });
 
         mcp_server.AddTool(
-            "self.neck.set_angles",
+            "self.body.set_angles",
             "Turn the head to an absolute yaw and pitch over a given time. Non-blocking: this "
             "returns as soon as the move is accepted, and the head keeps moving while the robot "
             "speaks or changes expression. Pitch is limited to the range the neck can reach "
@@ -1257,7 +1259,7 @@ private:
                     return std::unexpected("the servo neck did not start; the head cannot move");
                 }
                 if (!neck_->torque_on()) {
-                    return std::unexpected("torque is off; enable it with self.neck.set_torque "
+                    return std::unexpected("torque is off; enable it with the set_torque action "
                                            "before asking the head to move");
                 }
                 int yaw = properties["yaw"].value<int>();
@@ -1273,7 +1275,7 @@ private:
             });
 
         mcp_server.AddTool(
-            "self.neck.set_torque",
+            "self.body.set_torque",
             "Hold the head in place, or let go of it. With torque off the head can be posed by "
             "hand and will stay where it is put; any move in progress is abandoned. Turning it "
             "back on holds wherever the head currently is.",
@@ -1290,6 +1292,32 @@ private:
                 }
                 return on;
             });
+
+        mcp_server.AddTool("self.body.gesture",
+                    "Hacer un gesto con la cabeza: asentir, negar, ladear, sorpresa, mirar_izquierda, "
+                    "mirar_derecha, mirar_arriba, centro o bailar (bailar también enciende el arcoíris "
+                    "en el aro de luces).",
+                    PropertyList({Property("gesto", kPropertyTypeString)}),
+                    [this](const PropertyList& p) -> ToolResult {
+                        if (neck_animator_ == nullptr) {
+                            return std::unexpected("el cuello no está disponible");
+                        }
+                        std::string g = p["gesto"].value<std::string>();
+                        if (!neck_animator_->Gesture(g)) {
+                            return std::unexpected("gesto desconocido");
+                        }
+                        if (g == "bailar" && led_ring_ != nullptr) led_ring_->Dance(5000);
+                        return true;
+                    });
+        mcp_server.AddTool("self.body.leds", "Encender o apagar el aro de luces de la base.",
+                    PropertyList({Property("encendido", kPropertyTypeBoolean)}),
+                    [this](const PropertyList& p) -> ToolResult {
+                        if (led_ring_ == nullptr) {
+                            return std::unexpected("el aro de luces no está disponible");
+                        }
+                        led_ring_->SetEnabled(p["encendido"].value<bool>());
+                        return true;
+                    });
     }
 
     static constexpr const char* IDLE_FACE_REST = "neutral";
@@ -1642,40 +1670,10 @@ public:
         if (led_ring_ != nullptr) led_ring_->Pet();
     }
 
-    void InitializeJarvisNeckTools() {
-        auto& mcp = McpServer::GetInstance();
-        mcp.AddTool("self.neck.gesture",
-                    "Hacer un gesto con la cabeza: asentir, negar, ladear, sorpresa, mirar_izquierda, "
-                    "mirar_derecha, mirar_arriba, centro o bailar (bailar también enciende el arcoíris "
-                    "en el aro de luces).",
-                    PropertyList({Property("gesto", kPropertyTypeString)}),
-                    [this](const PropertyList& p) -> ToolResult {
-                        if (neck_animator_ == nullptr) {
-                            return std::unexpected("el cuello no está disponible");
-                        }
-                        std::string g = p["gesto"].value<std::string>();
-                        if (!neck_animator_->Gesture(g)) {
-                            return std::unexpected("gesto desconocido");
-                        }
-                        if (g == "bailar" && led_ring_ != nullptr) led_ring_->Dance(5000);
-                        return true;
-                    });
-        mcp.AddTool("self.leds.set_enabled", "Encender o apagar el aro de luces de la base.",
-                    PropertyList({Property("encendido", kPropertyTypeBoolean)}),
-                    [this](const PropertyList& p) -> ToolResult {
-                        if (led_ring_ == nullptr) {
-                            return std::unexpected("el aro de luces no está disponible");
-                        }
-                        led_ring_->SetEnabled(p["encendido"].value<bool>());
-                        return true;
-                    });
-    }
-
     void InitializeJarvis() {
         led_ring_ = new LedRing(py32_);
         InitializeTouch();
         InitializeProximity();
-        InitializeJarvisNeckTools();
         static_cast<SparkBotDisplay*>(display_)->RegisterTools();
         study_screens_ = new StudyScreens(display_);
         study_screens_->RegisterTools();
