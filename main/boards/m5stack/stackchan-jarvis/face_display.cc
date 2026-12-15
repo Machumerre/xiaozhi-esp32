@@ -11,14 +11,21 @@
 #include "display/lvgl_display/lvgl_font.h"
 #include "screen_kit.h"
 
+#include <esp_heap_caps.h>
 #include <esp_random.h>
 #include <esp_wifi.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <new>
+
+LV_FONT_DECLARE(font_inter_13);
+LV_FONT_DECLARE(font_inter_16);
+LV_FONT_DECLARE(font_inter_40);
 
 namespace {
 
@@ -35,7 +42,7 @@ constexpr int kCY = 114;
 constexpr int kTickRadius = 98;
 constexpr int kOrbitRadius = 59;
 constexpr uint32_t kViolet = 0xB388FF;
-constexpr uint32_t kTickColors[4] = {0x173540, 0x2A7F99, 0x5FE3FF, 0xFFFFFF};
+constexpr uint32_t kTickColors[4] = {0x2A2F55, 0x5B7BFF, 0x5FE3FF, 0xFFFFFF};
 
 uint32_t RandomRange(uint32_t min, uint32_t max) { return min + esp_random() % (max - min + 1); }
 
@@ -77,6 +84,23 @@ void SetShadowOpa(void* obj, int32_t v) {
     lv_obj_set_style_shadow_opa(static_cast<lv_obj_t*>(obj), static_cast<lv_opa_t>(v), 0);
 }
 
+// Colores de cada estado de ánimo: cuatro luces de fondo, degradado de ojos y brillo
+enum Mood { kMoodNeutral, kMoodHappy, kMoodLove, kMoodSad, kMoodAngry, kMoodSurprised, kMoodSleepy,
+            kMoodThinking, kMoodListen, kMoodBusy, kMoodNight, kMoodCount };
+const AuroraFace::Palette kPalettes[kMoodCount] = {
+    {{0x7C3AED, 0x06B6D4, 0xEC4899, 0x2563EB}, 0x67E8F9, 0x818CF8, 1.0f},   // neutral
+    {{0xF59E0B, 0xEC4899, 0xFB7185, 0x8B5CF6}, 0xFDE68A, 0xFB923C, 1.0f},   // feliz
+    {{0xEC4899, 0xF43F5E, 0xA855F7, 0xDB2777}, 0xFBCFE8, 0xF472B6, 1.0f},   // cariño
+    {{0x1D4ED8, 0x4338CA, 0x0E7490, 0x334155}, 0x93C5FD, 0x6366F1, 0.7f},   // triste
+    {{0xDC2626, 0xEA580C, 0x9F1239, 0x7C2D12}, 0xFCA5A5, 0xEF4444, 0.9f},   // enfado
+    {{0xFACC15, 0x06B6D4, 0xEC4899, 0x8B5CF6}, 0xFEF08A, 0xF59E0B, 1.0f},   // sorpresa
+    {{0x312E81, 0x1E1B4B, 0x4C1D95, 0x172554}, 0xA5B4FC, 0x6366F1, 0.55f},  // sueño
+    {{0x7C3AED, 0x4F46E5, 0xA855F7, 0x0EA5E9}, 0xC4B5FD, 0x8B5CF6, 0.9f},   // pensando
+    {{0x0EA5E9, 0x10B981, 0x6366F1, 0x22D3EE}, 0x6EE7B7, 0x22D3EE, 1.0f},   // escuchando
+    {{0xF59E0B, 0x7C3AED, 0xEA580C, 0x2563EB}, 0xFDE68A, 0xF59E0B, 0.8f},   // conectando
+    {{0x312E81, 0x1E1B4B, 0x4C1D95, 0x172554}, 0xA5B4FC, 0x6366F1, 0.35f},  // noche
+};
+
 }  // namespace
 
 SparkBotDisplay::SparkBotDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_handle_t panel,
@@ -89,11 +113,13 @@ void SparkBotDisplay::SetupUI() {
     SpiLcdDisplay::SetupUI();
     DisplayLockGuard lock(this);
     // Textos de estado ("Escuchando...") con la fuente de consola
+    BuildAurora();
+    const lv_font_t* small = aurora_ != nullptr ? &font_inter_13 : &font_mono_14;
     if (status_label_ != nullptr) {
-        lv_obj_set_style_text_font(status_label_, &font_mono_14, 0);
+        lv_obj_set_style_text_font(status_label_, small, 0);
     }
     if (notification_label_ != nullptr) {
-        lv_obj_set_style_text_font(notification_label_, &font_mono_14, 0);
+        lv_obj_set_style_text_font(notification_label_, small, 0);
     }
     // Los iconos originales se ocultan: dibujamos los nuestros tipo smartwatch
     if (network_label_ != nullptr) {
@@ -111,6 +137,26 @@ void SparkBotDisplay::SetupUI() {
 // Lo que no tenga la fuente (emojis, otros alfabetos) simplemente no se dibuja.
 void SparkBotDisplay::StyleSubtitles() {
     if (chat_message_label_ == nullptr) {
+        return;
+    }
+    if (aurora_ != nullptr && bottom_bar_ != nullptr) {
+        // Píldora de cristal flotando abajo
+        lv_obj_set_style_text_font(chat_message_label_, &font_inter_16, 0);
+        lv_obj_set_style_text_color(chat_message_label_, lv_color_hex(0xFFFFFF), 0);
+        lv_obj_set_size(bottom_bar_, 292, 34);
+        lv_obj_align(bottom_bar_, LV_ALIGN_BOTTOM_MID, 0, -6);
+        lv_obj_set_style_radius(bottom_bar_, 17, 0);
+        lv_obj_set_style_bg_color(bottom_bar_, lv_color_hex(0xFFFFFF), 0);
+        lv_obj_set_style_bg_opa(bottom_bar_, 34, 0);
+        lv_obj_set_style_border_side(bottom_bar_, LV_BORDER_SIDE_FULL, 0);
+        lv_obj_set_style_border_width(bottom_bar_, 1, 0);
+        lv_obj_set_style_border_color(bottom_bar_, lv_color_hex(0xFFFFFF), 0);
+        lv_obj_set_style_border_opa(bottom_bar_, 70, 0);
+        lv_obj_set_width(chat_message_label_, 268);
+        lv_obj_align(chat_message_label_, LV_ALIGN_CENTER, 0, 0);
+        if (top_bar_ != nullptr) {
+            lv_obj_set_style_bg_opa(top_bar_, LV_OPA_TRANSP, 0);
+        }
         return;
     }
     lv_obj_set_style_text_font(chat_message_label_, &font_mono_18, 0);
@@ -137,8 +183,16 @@ void SparkBotDisplay::BuildFace() {
     // Justo encima del fondo y por debajo de las barras de estado y de los subtítulos
     lv_obj_move_to_index(face_, 1);
 
+    // Con Aurora los ojos se dibujan por software; los objetos antiguos viven ocultos
+    legacy_ = face_;
+    if (aurora_ != nullptr) {
+        legacy_ = lv_obj_create(face_);
+        lv_obj_remove_style_all(legacy_);
+        lv_obj_set_size(legacy_, 240, 240);
+        lv_obj_add_flag(legacy_, LV_OBJ_FLAG_HIDDEN);
+    }
     for (int i = 0; i < 2; ++i) {
-        eye_[i] = CreatePlain(face_, kCyan);
+        eye_[i] = CreatePlain(legacy_, kCyan);
         lv_obj_align(eye_[i], LV_ALIGN_CENTER, i == 0 ? -kEyeGap : kEyeGap, kEyeY);
         lid_top_[i] = CreatePlain(eye_[i], 0x000000);
         lid_bottom_[i] = CreatePlain(eye_[i], 0x000000);
@@ -146,7 +200,7 @@ void SparkBotDisplay::BuildFace() {
         lv_obj_add_flag(lid_bottom_[i], LV_OBJ_FLAG_HIDDEN);
     }
     for (int i = 0; i < 7; ++i) {
-        mouth_[i] = CreatePlain(face_, kCyan);
+        mouth_[i] = CreatePlain(legacy_, kCyan);
         lv_obj_set_size(mouth_[i], 6, 8);
         lv_obj_set_style_radius(mouth_[i], 3, 0);
         lv_obj_align(mouth_[i], LV_ALIGN_CENTER, (i - 3) * 11, kMouthY);
@@ -165,6 +219,112 @@ void SparkBotDisplay::BuildFace() {
     timer_ = lv_timer_create(&SparkBotDisplay::TimerCallback, 40, this);
 }
 
+uint32_t SparkBotDisplay::Dim() const { return aurora_ != nullptr ? 0xD6DAF0 : kit::kHudDim; }
+
+void SparkBotDisplay::BuildAurora() {
+    if (aurora_ != nullptr || width_ != AuroraFace::kW || height_ != AuroraFace::kH) {
+        return;
+    }
+    const size_t bytes = AuroraFace::kW * AuroraFace::kH * sizeof(uint16_t);
+    aurora_buf_ = static_cast<uint16_t*>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM));
+    void* mem = heap_caps_malloc(sizeof(AuroraFace), MALLOC_CAP_SPIRAM);
+    if (aurora_buf_ == nullptr || mem == nullptr) {
+        heap_caps_free(aurora_buf_);
+        heap_caps_free(mem);
+        aurora_buf_ = nullptr;
+        return;  // sin PSRAM: se queda la cara clásica
+    }
+    aurora_ = new (mem) AuroraFace();
+    aurora_->SetPalette(kPalettes[kMoodNeutral], true);
+    aurora_->Update(0);
+    aurora_->RenderFull(aurora_buf_);
+
+    aurora_dsc_.header.magic = LV_IMAGE_HEADER_MAGIC;
+    aurora_dsc_.header.cf = LV_COLOR_FORMAT_RGB565;
+    aurora_dsc_.header.w = AuroraFace::kW;
+    aurora_dsc_.header.h = AuroraFace::kH;
+    aurora_dsc_.header.stride = AuroraFace::kW * sizeof(uint16_t);
+    aurora_dsc_.data_size = bytes;
+    aurora_dsc_.data = reinterpret_cast<const uint8_t*>(aurora_buf_);
+
+    lv_obj_t* screen = lv_screen_active();
+    lv_obj_set_style_bg_color(screen, lv_color_hex(0x000000), 0);
+    aurora_img_ = lv_image_create(screen);
+    lv_image_set_src(aurora_img_, &aurora_dsc_);
+    lv_obj_set_pos(aurora_img_, 0, 0);
+    lv_obj_remove_flag(aurora_img_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_move_to_index(aurora_img_, 0);
+    if (container_ != nullptr) {
+        lv_obj_set_style_bg_opa(container_, LV_OPA_TRANSP, 0);
+    }
+}
+
+// Pinta la cara Aurora: el fondo entero unas 4 veces por segundo y los ojos 12 veces por segundo
+void SparkBotDisplay::RenderAurora(bool listening, bool speaking, bool busy) {
+    if (aurora_ == nullptr) {
+        return;
+    }
+    int mood = mood_;
+    if (night_active_) mood = kMoodNight;
+    else if (listening) mood = kMoodListen;
+    else if (busy) mood = kMoodBusy;
+    if (mood != aurora_palette_) {
+        aurora_palette_ = mood;
+        aurora_->SetPalette(kPalettes[mood]);
+    }
+
+    using S = AuroraFace::Shape;
+    S shape = S::kNormal;
+    switch (shape_) {
+        case Shape::kHappy: shape = love_ ? S::kLove : S::kHappy; break;
+        case Shape::kSad: shape = S::kSad; break;
+        case Shape::kAngry: shape = S::kAngry; break;
+        case Shape::kSurprised: shape = S::kSurprised; break;
+        case Shape::kSleepy: shape = S::kSleepy; break;
+        case Shape::kThinking: shape = S::kThinking; break;
+        case Shape::kWink: shape = S::kWink; break;
+        default: break;
+    }
+    aurora_->shape = shape;
+    aurora_->gaze_x = gaze_x_ * 1.2f;
+    aurora_->gaze_y = gaze_y_;
+    static const float kOpen[6] = {0.6f, 0.2f, 0.06f, 0.2f, 0.6f, 1.0f};
+    aurora_->openness = blink_step_ >= 0 && blink_step_ < 6 ? kOpen[blink_step_] : 1.0f;
+    if (yawn_ticks_ > 0) {
+        const int t = 40 - yawn_ticks_;
+        aurora_->openness = 1.0f - 0.7f * (t < 20 ? t : 40 - t) / 20.0f;
+    }
+    aurora_->eyes_visible = !think_visible_;
+    // En reposo los ojos bajan un poco y se hacen más pequeños para dejar sitio al reloj
+    eye_offset_ += ((clock_visible_ ? 18.0f : 0.0f) - eye_offset_) * 0.2f;
+    eye_scale_ += ((clock_visible_ ? 0.86f : 1.0f) - eye_scale_) * 0.2f;
+    aurora_->eye_offset_y = eye_offset_;
+    aurora_->eye_scale = eye_scale_;
+    if (speaking && !think_visible_) {
+        if (ticks_ % 2 == 0) {
+            for (int i = 0; i < 7; ++i) {
+                aurora_->mouth[i] = static_cast<float>(RandomRange(4, 22)) * (1.0f - std::abs(i - 3) * 0.12f);
+            }
+        }
+    } else {
+        for (int i = 0; i < 7; ++i) aurora_->mouth[i] = 0;
+    }
+
+    const uint32_t full_every = night_active_ ? 12 : 6;
+    if (ticks_ % full_every == 0) {
+        aurora_->Update(ticks_ * 0.04f);
+        aurora_->RenderFull(aurora_buf_);
+        lv_image_cache_drop(&aurora_dsc_);
+        lv_obj_invalidate(aurora_img_);
+    } else if (ticks_ % 2 == 0) {
+        int x0, y0, x1, y1;
+        aurora_->RenderFeatures(aurora_buf_, x0, y0, x1, y1);
+        lv_image_cache_drop(&aurora_dsc_);
+        lv_area_t area = {x0, y0, x1, y1};
+        lv_obj_invalidate_area(aurora_img_, &area);
+    }
+}
+
 void SparkBotDisplay::BuildStatusIcons() {
     // Wifi: cuatro barras de cobertura
     for (int i = 0; i < 4; ++i) {
@@ -178,7 +338,11 @@ void SparkBotDisplay::BuildStatusIcons() {
     lv_obj_set_style_border_color(body, lv_color_hex(kit::kHudDim), 0);
     kit::Box(battery_, 24, 4, 2, 4, 1, kit::kHudDim);
     battery_fill_ = kit::Box(battery_, 2, 2, 20, 8, 1, kit::kHudCyan);
-    battery_text_ = kit::Text(battery_, -4, 14, 32, &font_mono_14, kit::kHudDim);
+    battery_text_ = kit::Text(battery_, -4, 14, 32, aurora_ != nullptr ? &font_inter_13 : &font_mono_14, Dim());
+    if (aurora_ != nullptr) {
+        lv_obj_set_style_bg_opa(body, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_color(body, lv_color_hex(0xD6DAF0), 0);
+    }
     lv_obj_add_flag(battery_, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -192,7 +356,8 @@ void SparkBotDisplay::UpdateStatusIcons() {
     if (wifi_level != last_wifi_level_) {
         last_wifi_level_ = wifi_level;
         for (int i = 0; i < 4; ++i) {
-            uint32_t color = i < wifi_level ? kit::kHudCyan : kit::kHudLine;
+            uint32_t color = i < wifi_level ? (aurora_ != nullptr ? 0xFFFFFF : kit::kHudCyan)
+                                            : (aurora_ != nullptr ? 0x5A5F88 : kit::kHudLine);
             if (wifi_level == 0) {
                 color = 0x6B2A2A;  // sin conexión
             }
@@ -229,11 +394,12 @@ void SparkBotDisplay::UpdateStatusIcons() {
 // ---------------------------------------------------------------------------
 
 void SparkBotDisplay::BuildFooter() {
-    footer_ = kit::Group(face_, 0, 168, 240, 36);
+    footer_ = kit::Group(face_, 0, aurora_ != nullptr ? 172 : 168, 240, 30);
     lv_obj_add_flag(footer_, LV_OBJ_FLAG_HIDDEN);
-    footer_label_ = kit::Centered(footer_, 0, &font_mono_14, kit::kHudDim, 224);
-    kit::Box(footer_, 70, 22, 100, 3, 1, kit::kHudLine);
-    xp_bar_ = kit::Box(footer_, 70, 22, 2, 3, 1, kit::kHudCyan);
+    footer_label_ = kit::Centered(footer_, 0, aurora_ != nullptr ? &font_inter_13 : &font_mono_14, Dim(), 224);
+    lv_obj_t* track = kit::Box(footer_, 70, 20, 100, 3, 1, aurora_ != nullptr ? 0xFFFFFF : kit::kHudLine);
+    if (aurora_ != nullptr) lv_obj_set_style_bg_opa(track, 50, 0);
+    xp_bar_ = kit::Box(footer_, 70, 20, 2, 3, 1, aurora_ != nullptr ? 0xFFFFFF : kit::kHudCyan);
 }
 
 void SparkBotDisplay::UpdateFooter() {
@@ -250,7 +416,7 @@ void SparkBotDisplay::UpdateFooter() {
         snprintf(text, sizeof(text), "NV %d \u00B7 HOY %d'", s.level, s.today_minutes);
     }
     lv_label_set_text(footer_label_, text);
-    kit::SetColor(footer_label_, s.streak > 0 && !s.studied_today ? 0xFFB300 : kit::kHudDim);
+    kit::SetColor(footer_label_, s.streak > 0 && !s.studied_today ? 0xFFB300 : Dim());
     const int span = std::max(1, s.next_level_xp - s.level_start_xp);
     const int filled = std::max(2, std::min(100, (s.xp - s.level_start_xp) * 100 / span));
     lv_obj_set_width(xp_bar_, filled);
@@ -412,9 +578,9 @@ void SparkBotDisplay::UpdateNight(int state_value) {
 
 void SparkBotDisplay::SetNight(bool on, bool woke_by_voice) {
     night_active_ = on;
-    const uint32_t clock_color = on ? 0x2E5560 : 0xE6F7FF;
+    const uint32_t clock_color = on ? (aurora_ != nullptr ? 0x6F78A8 : 0x2E5560) : (aurora_ != nullptr ? 0xFFFFFF : 0xE6F7FF);
     kit::SetColor(clock_time_, clock_color);
-    kit::SetColor(clock_date_, on ? 0x1E3A44 : kit::kHudDim);
+    kit::SetColor(clock_date_, on ? (aurora_ != nullptr ? 0x4A527E : 0x1E3A44) : (aurora_ != nullptr ? 0xE3E6F7 : kit::kHudDim));
     for (int i = 0; i < 3; ++i) {
         if (on) {
             lv_obj_remove_flag(zzz_[i], LV_OBJ_FLAG_HIDDEN);
@@ -519,6 +685,12 @@ void SparkBotDisplay::RegisterTools() {
 void SparkBotDisplay::BuildClock() {
     clock_ = kit::Group(face_, 0, 0, 240, 70);
     lv_obj_add_flag(clock_, LV_OBJ_FLAG_HIDDEN);
+    if (aurora_ != nullptr) {
+        // Hora grande y fina con la fecha debajo, sin adornos
+        clock_time_ = kit::Centered(clock_, 6, &font_inter_40, 0xFFFFFF, 220);
+        clock_date_ = kit::Centered(clock_, 52, &font_inter_13, 0xE3E6F7, 230);
+        return;
+    }
     clock_time_ = kit::Centered(clock_, 4, &font_mono_36, 0xE6F7FF, 200);
     lv_obj_set_style_text_letter_space(clock_time_, 1, 0);
     clock_date_ = kit::Centered(clock_, 44, &font_mono_14, kit::kHudDim, 120);
@@ -558,6 +730,19 @@ void SparkBotDisplay::UpdateClock(bool idle) {
     if (local.tm_year < 2025 - 1900) {
         lv_label_set_text(clock_time_, "--:--");
         lv_label_set_text(clock_date_, "");
+        return;
+    }
+    if (aurora_ != nullptr) {
+        static const char* kDayNames[7] = {"domingo", "lunes", "martes", "mi\u00E9rcoles", "jueves", "viernes",
+                                           "s\u00E1bado"};
+        static const char* kMonthNames[12] = {"enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+                                              "agosto", "septiembre", "octubre", "noviembre", "diciembre"};
+        char text[48];
+        snprintf(text, sizeof(text), "%02d:%02d", local.tm_hour, local.tm_min);
+        lv_label_set_text(clock_time_, text);
+        snprintf(text, sizeof(text), "%s, %d de %s", kDayNames[local.tm_wday], local.tm_mday,
+                 kMonthNames[local.tm_mon]);
+        lv_label_set_text(clock_date_, text);
         return;
     }
     static const char* kDays[7] = {"DOM", "LUN", "MAR", "MI\u00C9", "JUE", "VIE", "S\u00C1B"};
@@ -711,9 +896,20 @@ bool SparkBotDisplay::SetEmotion(const char* emotion) {
         shape = Shape::kWink;
     }
 
+    int mood = kMoodNeutral;
+    if (Is(e, {"happy", "laughing", "funny", "silly", "delicious", "confident", "cool", "relaxed", "winking"})) mood = kMoodHappy;
+    else if (Is(e, {"loving", "kissy", "embarrassed"})) mood = kMoodLove;
+    else if (Is(e, {"sad", "crying"})) mood = kMoodSad;
+    else if (Is(e, {"angry"})) mood = kMoodAngry;
+    else if (Is(e, {"surprised", "shocked"})) mood = kMoodSurprised;
+    else if (Is(e, {"sleepy"})) mood = kMoodSleepy;
+    else if (Is(e, {"thinking", "confused"})) mood = kMoodThinking;
+
     DisplayLockGuard lock(this);
     shape_ = shape;
     emotion_color_ = color;
+    mood_ = mood;
+    love_ = Is(e, {"loving", "kissy"});
     if (emoji_box_ != nullptr) {
         lv_obj_add_flag(emoji_box_, LV_OBJ_FLAG_HIDDEN);
     }
@@ -797,6 +993,7 @@ void SparkBotDisplay::OnTimer() {
     const bool speaking = state == kDeviceStateSpeaking;
     const bool busy = state == kDeviceStateConnecting || state == kDeviceStateStarting ||
                       state == kDeviceStateActivating || state == kDeviceStateUpgrading;
+    RenderAurora(listening, speaking, busy);
 
     UpdateNight(static_cast<int>(state));
 

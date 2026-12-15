@@ -4,6 +4,7 @@
 #define FACE_DISPLAY_H
 
 #include "display/lcd_display.h"
+#include "aurora_face.h"
 
 #include <lvgl.h>
 
@@ -27,6 +28,18 @@ private:
     enum class Shape { kNormal, kHappy, kSad, kAngry, kSurprised, kSleepy, kThinking, kWink };
 
     lv_obj_t* face_ = nullptr;
+
+    // Cara "Aurora" dibujada por software en un búfer de pantalla completa (si hay PSRAM)
+    AuroraFace* aurora_ = nullptr;
+    uint16_t* aurora_buf_ = nullptr;
+    lv_image_dsc_t aurora_dsc_ = {};
+    lv_obj_t* aurora_img_ = nullptr;
+    lv_obj_t* legacy_ = nullptr;  // ojos antiguos (ocultos cuando hay Aurora)
+    int mood_ = 0;                // grupo de colores de la emoción actual
+    int aurora_palette_ = -1;
+    bool love_ = false;
+    float eye_offset_ = 0, eye_scale_ = 1;
+
     lv_obj_t* eye_[2] = {};
     lv_obj_t* lid_top_[2] = {};
     lv_obj_t* lid_bottom_[2] = {};
@@ -126,6 +139,9 @@ private:
     void ShowThinking(bool show);
     void AnimateThinking();
     void ApplyShape();
+    void BuildAurora();
+    void RenderAurora(bool listening, bool speaking, bool busy);
+    uint32_t Dim() const;
     static void TimerCallback(lv_timer_t* timer);
     void OnTimer();
 };
