@@ -314,12 +314,10 @@ void SparkBotDisplay::RenderAurora(bool listening, bool speaking, bool busy) {
     if (ticks_ % full_every == 0) {
         aurora_->Update(ticks_ * 0.04f);
         aurora_->RenderFull(aurora_buf_);
-        lv_image_cache_drop(&aurora_dsc_);
         lv_obj_invalidate(aurora_img_);
     } else if (ticks_ % 2 == 0) {
         int x0, y0, x1, y1;
         aurora_->RenderFeatures(aurora_buf_, x0, y0, x1, y1);
-        lv_image_cache_drop(&aurora_dsc_);
         lv_area_t area = {x0, y0, x1, y1};
         lv_obj_invalidate_area(aurora_img_, &area);
     }
