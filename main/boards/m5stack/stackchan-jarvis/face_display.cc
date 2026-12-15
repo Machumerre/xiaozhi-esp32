@@ -23,9 +23,9 @@
 #include <ctime>
 #include <new>
 
-LV_FONT_DECLARE(font_inter_13);
-LV_FONT_DECLARE(font_inter_16);
-LV_FONT_DECLARE(font_inter_40);
+LV_FONT_DECLARE(font_console_13);
+LV_FONT_DECLARE(font_console_16);
+LV_FONT_DECLARE(font_console_40);
 
 namespace {
 
@@ -114,7 +114,7 @@ void SparkBotDisplay::SetupUI() {
     DisplayLockGuard lock(this);
     // Textos de estado ("Escuchando...") con la fuente de consola
     BuildAurora();
-    const lv_font_t* small = aurora_ != nullptr ? &font_inter_13 : &font_mono_14;
+    const lv_font_t* small = aurora_ != nullptr ? &font_console_13 : &font_mono_14;
     if (status_label_ != nullptr) {
         lv_obj_set_style_text_font(status_label_, small, 0);
     }
@@ -141,7 +141,7 @@ void SparkBotDisplay::StyleSubtitles() {
     }
     if (aurora_ != nullptr && bottom_bar_ != nullptr) {
         // Píldora de cristal flotando abajo
-        lv_obj_set_style_text_font(chat_message_label_, &font_inter_16, 0);
+        lv_obj_set_style_text_font(chat_message_label_, &font_console_16, 0);
         lv_obj_set_style_text_color(chat_message_label_, lv_color_hex(0xFFFFFF), 0);
         lv_obj_set_size(bottom_bar_, 292, 34);
         lv_obj_align(bottom_bar_, LV_ALIGN_BOTTOM_MID, 0, -6);
@@ -338,7 +338,7 @@ void SparkBotDisplay::BuildStatusIcons() {
     lv_obj_set_style_border_color(body, lv_color_hex(kit::kHudDim), 0);
     kit::Box(battery_, 24, 4, 2, 4, 1, kit::kHudDim);
     battery_fill_ = kit::Box(battery_, 2, 2, 20, 8, 1, kit::kHudCyan);
-    battery_text_ = kit::Text(battery_, -4, 14, 32, aurora_ != nullptr ? &font_inter_13 : &font_mono_14, Dim());
+    battery_text_ = kit::Text(battery_, -4, 14, 32, aurora_ != nullptr ? &font_console_13 : &font_mono_14, Dim());
     if (aurora_ != nullptr) {
         lv_obj_set_style_bg_opa(body, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_color(body, lv_color_hex(0xD6DAF0), 0);
@@ -396,7 +396,7 @@ void SparkBotDisplay::UpdateStatusIcons() {
 void SparkBotDisplay::BuildFooter() {
     footer_ = kit::Group(face_, 0, aurora_ != nullptr ? 172 : 168, 240, 30);
     lv_obj_add_flag(footer_, LV_OBJ_FLAG_HIDDEN);
-    footer_label_ = kit::Centered(footer_, 0, aurora_ != nullptr ? &font_inter_13 : &font_mono_14, Dim(), 224);
+    footer_label_ = kit::Centered(footer_, 0, aurora_ != nullptr ? &font_console_13 : &font_mono_14, Dim(), 224);
     lv_obj_t* track = kit::Box(footer_, 70, 20, 100, 3, 1, aurora_ != nullptr ? 0xFFFFFF : kit::kHudLine);
     if (aurora_ != nullptr) lv_obj_set_style_bg_opa(track, 50, 0);
     xp_bar_ = kit::Box(footer_, 70, 20, 2, 3, 1, aurora_ != nullptr ? 0xFFFFFF : kit::kHudCyan);
@@ -687,8 +687,8 @@ void SparkBotDisplay::BuildClock() {
     lv_obj_add_flag(clock_, LV_OBJ_FLAG_HIDDEN);
     if (aurora_ != nullptr) {
         // Hora grande y fina con la fecha debajo, sin adornos
-        clock_time_ = kit::Centered(clock_, 6, &font_inter_40, 0xFFFFFF, 220);
-        clock_date_ = kit::Centered(clock_, 52, &font_inter_13, 0xE3E6F7, 230);
+        clock_time_ = kit::Centered(clock_, 6, &font_console_40, 0xFFFFFF, 220);
+        clock_date_ = kit::Centered(clock_, 52, &font_console_13, 0xE3E6F7, 230);
         return;
     }
     clock_time_ = kit::Centered(clock_, 4, &font_mono_36, 0xE6F7FF, 200);
