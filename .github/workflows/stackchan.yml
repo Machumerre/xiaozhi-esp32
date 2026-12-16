@@ -11,6 +11,19 @@ on:
 
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - artifact: stackchan-jarvis          # todo
+            board: m5stack/stackchan-jarvis
+            extra: ''
+          - artifact: stackchan-jarvis-ligero   # sin la cara Aurora (para comparar fluidez)
+            board: m5stack/stackchan-jarvis
+            extra: '#define JARVIS_NO_AURORA 1'
+          - artifact: stackchan-original        # firmware oficial de xiaozhi, solo en español y con "Jarvis"
+            board: m5stack/stackchan
+            extra: ''
     runs-on: ubuntu-latest
     container:
       image: espressif/idf:release-v6.1
@@ -25,20 +38,20 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
-          printf '#pragma once\n#define GEMINI_API_KEY "%s"\n#define GROQ_API_KEY "%s"\n' \
-            "$GEMINI_API_KEY" "$GROQ_API_KEY" > main/boards/m5stack/stackchan-jarvis/secrets.h
+          printf '#pragma once\n#define GEMINI_API_KEY "%s"\n#define GROQ_API_KEY "%s"\n%s\n' \
+            "$GEMINI_API_KEY" "$GROQ_API_KEY" '${{ matrix.extra }}' > main/boards/m5stack/stackchan-jarvis/secrets.h
 
-      - name: Build StackChan Jarvis
+      - name: Build ${{ matrix.artifact }}
         shell: bash
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           source "$IDF_PATH/export.sh"
-          python scripts/build.py m5stack/stackchan-jarvis --language es-ES --wake-word wn9_jarvis_tts
+          python scripts/build.py ${{ matrix.board }} --language es-ES --wake-word wn9_jarvis_tts
 
       - name: Upload firmware
         uses: actions/upload-artifact@v7
         with:
-          name: stackchan-jarvis
+          name: ${{ matrix.artifact }}
           path: build/merged-binary.bin
           if-no-files-found: error
           retention-days: 7

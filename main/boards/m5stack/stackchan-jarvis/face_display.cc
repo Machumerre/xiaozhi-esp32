@@ -1,6 +1,10 @@
 // Cara propia para el ESP-SparkBot: ojos animados.
 #include "face_display.h"
 
+#if __has_include("secrets.h")
+#include "secrets.h"
+#endif
+
 #include "application.h"
 #include "board.h"
 #include "companion.h"
@@ -222,6 +226,9 @@ void SparkBotDisplay::BuildFace() {
 uint32_t SparkBotDisplay::Dim() const { return aurora_ != nullptr ? 0xD6DAF0 : kit::kHudDim; }
 
 void SparkBotDisplay::BuildAurora() {
+#ifdef JARVIS_NO_AURORA
+    return;  // versión ligera: cara clásica
+#endif
     if (aurora_ != nullptr || width_ != AuroraFace::kW || height_ != AuroraFace::kH) {
         return;
     }
