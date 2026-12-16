@@ -28,8 +28,19 @@ void Update(lv_timer_t*) {
     char cpu[32] = "CPU ?";
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
     int busy[2] = {0, 0};
+    // Tiempo de las tareas IDLE0/IDLE1 (lo que le sobra a cada núcleo)
+    configRUN_TIME_COUNTER_TYPE idle_now[2] = {0, 0};
+    static TaskStatus_t tasks[48];
+    const UBaseType_t count = uxTaskGetSystemState(tasks, 48, nullptr);
+    for (UBaseType_t i = 0; i < count; ++i) {
+        const char* name = tasks[i].pcTaskName;
+        if (name[0] == 'I' && name[1] == 'D' && name[2] == 'L' && name[3] == 'E') {
+            const int core = name[4] == '1' ? 1 : 0;
+            idle_now[core] = tasks[i].ulRunTimeCounter;
+        }
+    }
     for (int core = 0; core < 2; ++core) {
-        const configRUN_TIME_COUNTER_TYPE idle = ulTaskGetRunTimeCounter(xTaskGetIdleTaskHandleForCore(core));
+        const configRUN_TIME_COUNTER_TYPE idle = idle_now[core];
         if (g_last_us) {
             const float idle_us = static_cast<float>(idle - g_idle_last[core]);
             busy[core] = 100 - static_cast<int>(100.0f * idle_us / (seconds * 1e6f));
