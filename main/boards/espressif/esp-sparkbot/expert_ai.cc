@@ -29,7 +29,7 @@
 namespace {
 
 constexpr char kGeminiUrl[] =
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent";
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent";
 constexpr char kGroqUrl[] = "https://api.groq.com/openai/v1/chat/completions";
 constexpr char kGroqModel[] = "openai/gpt-oss-120b";
 constexpr size_t kMaxResponse = 64 * 1024;
@@ -41,7 +41,7 @@ constexpr char kSystemPrompt[] =
     "Eres el cerebro experto de Jarvis, el asistente de un estudiante de tercero de Matemáticas en España. "
     "Piensa con cuidado y responde en español, correcto y riguroso. Tu respuesta se leerá en voz alta: "
     "nada de LaTeX, markdown, tablas ni símbolos raros; di las fórmulas con palabras (por ejemplo, "
-    "'la integral de cero a uno de x al cuadrado'). Sé claro y directo, como máximo unas 170 palabras, "
+    "'la integral de cero a uno de x al cuadrado'). Sé claro y directo, como máximo unas 90 palabras, "
     "salvo que te pidan una demostración completa paso a paso.";
 
 struct JsonDeleter {
@@ -79,7 +79,7 @@ std::expected<ExpertAi::HttpReply, std::string> ExpertAi::Post(const std::string
         return std::unexpected(std::string("sin conexión a internet"));
     }
     // Corto a propósito: la herramienta se ejecuta en el bucle principal del robot
-    http->SetTimeout(20000);
+    http->SetTimeout(12000);
     http->SetHeader("Content-Type", "application/json");
     if (!header.empty()) {
         http->SetHeader(header, header_value);
@@ -151,11 +151,11 @@ std::string ExpertAi::GeminiBody(const std::string& question, bool with_thinking
     add("user", question);
 
     cJSON* config = cJSON_AddObjectToObject(root.get(), "generationConfig");
-    cJSON_AddNumberToObject(config, "maxOutputTokens", 3000);
+    cJSON_AddNumberToObject(config, "maxOutputTokens", 700);
     if (with_thinking) {
-        // Poco razonamiento interno: contesta en pocos segundos
+        // Sin razonamiento interno: contesta en uno o dos segundos (xiaozhi.me no espera mucho)
         cJSON* thinking = cJSON_AddObjectToObject(config, "thinkingConfig");
-        cJSON_AddNumberToObject(thinking, "thinkingBudget", 512);
+        cJSON_AddNumberToObject(thinking, "thinkingBudget", 0);
     }
     return Print(root.get());
 }
