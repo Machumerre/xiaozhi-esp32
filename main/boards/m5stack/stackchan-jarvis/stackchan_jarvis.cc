@@ -1582,21 +1582,27 @@ public:
         static bool down = false;
         static int64_t start_ms = 0;
         static bool petted = false;
+        static bool loved = false;
         const int64_t now = esp_timer_get_time() / 1000;
         const int n = touch_->Touches();
         if (n > 0 && !down) {
             down = true;
             start_ms = now;
             petted = false;
+            loved = false;
             // Si suena la alarma, tocar la pantalla la apaga (y da los buenos días)
             if (alarm_screen_ != nullptr && alarm_screen_->IsRinging()) {
                 petted = true;  // que este toque no haga nada más
+                loved = true;
                 Application::GetInstance().Schedule([this]() { alarm_screen_->Dismiss(true); });
                 return;
             }
         } else if (n > 0 && down && !petted && now - start_ms > 700) {
             petted = true;
             Pet();
+        } else if (n > 0 && down && petted && !loved && now - start_ms > 2800) {
+            loved = true;
+            Pet(true);
         } else if (n == 0 && down) {
             down = false;
             if (!petted && now - start_ms < 500) {
@@ -1610,10 +1616,16 @@ public:
         }
     }
 
-    void Pet() {
-        Application::GetInstance().Schedule([this]() {
-            display_->SetEmotion("loving");
-            display_->SetChatMessage("system", "Mmm... qué gusto");
+    // Caricia: se pone contento (ojos felices, asiente, luces rosas). Si sigues acariciando, se enamora.
+    void Pet(bool long_pet = false) {
+        static const char* kHappy[] = {"Mmm... qué gusto", "¡Jeje, otra vez!", "Así da gusto trabajar",
+                                       "Me encanta", "¡Más, más!"};
+        static const char* kLove[] = {"Te quiero, jefe", "Esto es mejor que una actualización",
+                                      "Me derrito..."};
+        const char* text = long_pet ? kLove[esp_random() % 3] : kHappy[esp_random() % 5];
+        Application::GetInstance().Schedule([this, long_pet, text]() {
+            display_->SetEmotion(long_pet ? "loving" : "happy");
+            display_->SetChatMessage("system", text);
         });
         if (led_ring_ != nullptr) led_ring_->Pet();
     }
