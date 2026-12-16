@@ -57,7 +57,7 @@ void Update(lv_timer_t*) {
 
     wifi_ap_record_t ap = {};
     const int rssi = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
-    char text[96];
+    char text[160];
     snprintf(text, sizeof(text), "RAM %uK (min %uK) PSRAM %uK\n%s  %d fps  wifi %d dBm",
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
              static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
