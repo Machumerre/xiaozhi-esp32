@@ -94,8 +94,8 @@ void CarScreen::Build() {
     clock_ = kit::Text(root_, 16, 9, 80, &font_console_16, 0xFFFFFF, LV_TEXT_ALIGN_LEFT);
     lv_obj_t* title = kit::Text(root_, 96, 11, 128, &font_console_13, kSoft);
     lv_label_set_text(title, "MODO COCHE");
-    state_dot_ = kit::Box(root_, 226, 15, 8, 8, LV_RADIUS_CIRCLE, 0x3B4270);
-    phone_ = kit::Text(root_, 238, 11, 70, &font_console_13, kSoft, LV_TEXT_ALIGN_RIGHT);
+    state_dot_ = kit::Box(root_, 206, 15, 8, 8, LV_RADIUS_CIRCLE, 0x3B4270);
+    phone_ = kit::Text(root_, 214, 11, 94, &font_console_13, kSoft, LV_TEXT_ALIGN_RIGHT);
 
     // Tarjeta de navegación
     card_ = Glass(root_, 12, 34, 296, 130, 18);
