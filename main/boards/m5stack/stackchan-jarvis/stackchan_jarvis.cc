@@ -30,6 +30,7 @@
 #include "weather_screen.h"
 #include "alarm_screen.h"
 #include "tool_group.h"
+#include "car_screen.h"
 #include "agenda_screen.h"
 #include "companion.h"
 #include "expert_ai.h"
@@ -639,6 +640,7 @@ private:
 // Gestos con la cabeza según la emoción que elige la IA y, en reposo, miradas alrededor.
 // Si alguien mueve el cuello con las herramientas, los movimientos automáticos se apartan un rato.
 static std::atomic<uint32_t> g_neck_manual_ms{0};
+static std::atomic<bool> g_car_mode{false};  // en el coche el cuello no se mueve solo
 
 class NeckAnimator {
 public:
@@ -765,6 +767,10 @@ private:
         if (now < next_wander_ms_) return;
         next_wander_ms_ = now + Rand(12000, 30000);
         if (Manual() || !neck_->torque_on() || neck_->moving()) return;
+        if (g_car_mode) {
+            neck_->StartMove(0, 12, 1500);  // mirando al frente, sin distraer
+            return;
+        }
         if (Application::GetInstance().GetDeviceState() != kDeviceStateIdle) return;
         time_t t = time(nullptr);
         struct tm lt;
@@ -854,7 +860,7 @@ private:
 class LedRing {
 public:
     static constexpr int kCount = 12;
-    enum class Mode { kAuto, kPet, kDance };
+    enum class Mode { kAuto, kPet, kDance, kFlash };
 
     explicit LedRing(Py32IoExpander* py32) : py32_(py32) {
         if (py32_ == nullptr || !py32_->InitLeds()) {
@@ -866,8 +872,10 @@ public:
     }
     void Pet() { mode_until_ms_ = Now() + 2500; mode_ = Mode::kPet; }
     void Dance(uint32_t ms) { mode_until_ms_ = Now() + ms; mode_ = Mode::kDance; }
+    void Flash(uint32_t rgb, uint32_t ms) { flash_rgb_ = rgb; mode_until_ms_ = Now() + ms; mode_ = Mode::kFlash; }
     void SetEnabled(bool on) { enabled_ = on; }
     bool enabled() const { return enabled_; }
+    std::function<int()> turn_alert;  // giro cercano en el modo coche: parpadeo ámbar
     std::function<bool()> alarm_ringing;  // si suena una alarma, los LED hacen de amanecer aunque sea de noche
 
 private:
@@ -875,6 +883,7 @@ private:
     std::atomic<Mode> mode_{Mode::kAuto};
     std::atomic<uint32_t> mode_until_ms_{0};
     std::atomic<bool> enabled_{true};
+    std::atomic<uint32_t> flash_rgb_{0};
 
     static uint32_t Now() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
     static uint16_t Rgb(int r, int g, int b) {
@@ -905,6 +914,14 @@ private:
                 uint16_t c = 0;
                 if (!enabled_) c = 0;
                 else if (alarm_ringing && alarm_ringing()) c = ((int)(t * 2) % 2) ? Scale(255, 120, 30, 0.9f) : Scale(255, 60, 20, 0.25f);
+                else if (turn_alert && turn_alert() > 0) {
+                    const float speed = turn_alert() > 1 ? 8.0f : 3.0f;
+                    c = ((int)(t * speed) % 2) ? Scale(255, 150, 30, 0.8f) : 0;
+                }
+                else if (mode_ == Mode::kFlash) {
+                    const uint32_t rgb = flash_rgb_;
+                    c = Scale((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 0.25f + 0.35f * fabsf(sinf(t * 6)));
+                }
                 else if (mode_ == Mode::kDance) c = Hue(t * 0.5f + i / (float)kCount, 0.6f);
                 else if (mode_ == Mode::kPet) c = Scale(255, 70, 150, 0.35f + 0.25f * sinf(t * 6));
                 else if (state == kDeviceStateListening) c = Scale(60, 140, 255, 0.35f + 0.2f * sinf(t * 5));
@@ -983,6 +1000,7 @@ private:
     AlarmScreen* alarm_screen_ = nullptr;
     AgendaScreen* agenda_screen_ = nullptr;
     ExpertAi* expert_ai_ = nullptr;
+    CarScreen* car_screen_ = nullptr;
     NavScreen* nav_screen_ = nullptr;
     PowerSaveTimer* power_save_timer_;
 
@@ -1689,6 +1707,16 @@ public:
         expert_ai_->RegisterTools();
         nav_screen_ = new NavScreen(display_);
         nav_screen_->RegisterTools();
+
+        // Móvil por Bluetooth: Google Maps, música, notificaciones y modo coche
+        car_screen_ = new CarScreen(display_);
+        car_screen_->on_car_mode = [](bool on) { g_car_mode = on; };
+        if (led_ring_ != nullptr) {
+            car_screen_->flash_leds = [this](uint32_t rgb, int ms) { led_ring_->Flash(rgb, ms); };
+            led_ring_->turn_alert = [this]() { return car_screen_->turn_alert(); };
+        }
+        car_screen_->RegisterTools();
+        car_screen_->StartBluetooth();
     }
 
     // Was NoLed from the base class until now, so every OnStateChanged() upstream makes went
