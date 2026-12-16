@@ -20,6 +20,9 @@ public:
 
 private:
     enum class Phase { kOff, kStudy, kBreak };
+    // Al iniciar un Pomodoro se cierra la conversación cuando Jarvis acaba de contestar
+    int64_t close_chat_until_us_ = 0;
+    bool close_chat_saw_speaking_ = false;
 
     struct Exam {
         std::string subject;

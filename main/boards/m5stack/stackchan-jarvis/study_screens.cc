@@ -232,7 +232,9 @@ void StudyScreens::BuildExamUi() {
 // ---------------------------------------------------------------------------
 
 void StudyScreens::RenderLocked() {
-    const bool idle = Application::GetInstance().GetDeviceState() == kDeviceStateIdle;
+    const DeviceState state = Application::GetInstance().GetDeviceState();
+    // También mientras escucha: si no, al seguir la conversación no se vería
+    const bool idle = state == kDeviceStateIdle || state == kDeviceStateListening;
     const int64_t now = esp_timer_get_time();
 
     const bool exam_active = exam_root_ != nullptr && now < exam_until_us_;
@@ -308,6 +310,23 @@ void StudyScreens::TickCallback(void* arg) {
 }
 
 void StudyScreens::Tick() {
+    // Tras decir "Pomodoro iniciado", Jarvis se calla y deja de escuchar para que estudies
+    if (close_chat_until_us_ != 0) {
+        const DeviceState state = Application::GetInstance().GetDeviceState();
+        if (esp_timer_get_time() > close_chat_until_us_) {
+            close_chat_until_us_ = 0;
+        } else if (state == kDeviceStateSpeaking) {
+            close_chat_saw_speaking_ = true;
+        } else if (state == kDeviceStateListening && close_chat_saw_speaking_) {
+            close_chat_until_us_ = 0;
+            Application::GetInstance().Schedule([]() {
+                auto& app = Application::GetInstance();
+                if (app.GetDeviceState() == kDeviceStateListening) app.ToggleChatState();
+            });
+        } else if (state == kDeviceStateIdle) {
+            close_chat_until_us_ = 0;
+        }
+    }
     bool play_success = false;
     bool play_popup = false;
     bool active = false;
@@ -370,6 +389,8 @@ void StudyScreens::StartPomodoro(int study_min, int break_min, const std::string
         completed_ = 0;
         phase_total_us_ = study_min * kMinuteUs;
         phase_end_us_ = esp_timer_get_time() + phase_total_us_;
+        close_chat_until_us_ = esp_timer_get_time() + 40 * kSecondUs;
+        close_chat_saw_speaking_ = false;
     }
     EnsureTimer();
     DisplayLockGuard lock(display_);
