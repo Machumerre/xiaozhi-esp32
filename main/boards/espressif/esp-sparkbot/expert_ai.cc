@@ -10,6 +10,7 @@
 
 #include <cJSON.h>
 #include <esp_log.h>
+#include <esp_timer.h>
 
 #include <memory>
 
@@ -33,6 +34,8 @@ constexpr char kGroqUrl[] = "https://api.groq.com/openai/v1/chat/completions";
 constexpr char kGroqModel[] = "openai/gpt-oss-120b";
 constexpr size_t kMaxResponse = 64 * 1024;
 constexpr size_t kMaxAnswer = 2400;
+constexpr size_t kHistoryTurns = 6;              // turnos que recuerda en modo Gemini
+constexpr int64_t kHistoryTimeoutUs = 15LL * 60 * 1000000;  // olvida tras 15 min sin hablar
 
 constexpr char kSystemPrompt[] =
     "Eres el cerebro experto de Jarvis, el asistente de un estudiante de tercero de Matemáticas en España. "
@@ -68,38 +71,62 @@ std::string Trim(std::string text) {
 
 }  // namespace
 
-std::expected<std::string, std::string> ExpertAi::Post(const std::string& url, const std::string& header,
-                                                       const std::string& header_value, const std::string& body) {
+std::expected<ExpertAi::HttpReply, std::string> ExpertAi::Post(const std::string& url, const std::string& header,
+                                                              const std::string& header_value, const std::string& body) {
     auto network = Board::GetInstance().GetNetwork();
     auto http = network ? network->CreateHttp(5) : nullptr;
     if (!http) {
-        return std::unexpected(std::string("Sin conexión a internet"));
+        return std::unexpected(std::string("sin conexión a internet"));
     }
-    http->SetTimeout(40000);  // pensar lleva su tiempo
+    // Corto a propósito: la herramienta se ejecuta en el bucle principal del robot
+    http->SetTimeout(20000);
     http->SetHeader("Content-Type", "application/json");
-    http->SetHeader(header, header_value);
+    if (!header.empty()) {
+        http->SetHeader(header, header_value);
+    }
     http->SetContent(std::string(body));
     if (auto opened = http->Open("POST", url); !opened) {
-        return std::unexpected("No se pudo conectar: " + opened.error().ToString());
+        return std::unexpected("no se pudo conectar (" + opened.error().ToString() + ")");
     }
     auto status = http->GetStatusCode();
     if (!status) {
         http->Close();
-        return std::unexpected("Respuesta no válida: " + status.error().ToString());
+        return std::unexpected("tardó demasiado o la respuesta no es válida (" + status.error().ToString() + ")");
     }
     auto response = ReadBounded(*http, kMaxResponse);
     http->Close();
-    if (*status != 200) {
-        ESP_LOGW(TAG, "HTTP %d: %.300s", *status, response ? response->c_str() : "");
-        if (*status == 429) {
-            return std::unexpected(std::string("límite gratuito alcanzado por ahora"));
-        }
-        return std::unexpected("error HTTP " + std::to_string(*status));
+    HttpReply reply;
+    reply.status = *status;
+    reply.body = response ? *response : std::string();
+    if (reply.status != 200) {
+        ESP_LOGW(TAG, "HTTP %d: %.400s", reply.status, reply.body.c_str());
     }
-    return response;
+    return reply;
 }
 
-std::expected<std::string, std::string> ExpertAi::AskGemini(const std::string& key, const std::string& question) {
+// Error legible (se lo dice Jarvis en voz alta, así sabemos qué pasa)
+std::string ExpertAi::Explain(const char* who, const HttpReply& reply) {
+    std::string why;
+    if (reply.status == 401 || reply.status == 403) {
+        why = "la clave no es válida o no tiene permiso";
+        if (reply.body.find("ACCESS_TOKEN_TYPE_UNSUPPORTED") != std::string::npos) {
+            why = "Google no acepta este tipo de clave AQ; crea otra clave en AI Studio";
+        }
+    } else if (reply.status == 429) {
+        why = "se ha gastado el límite gratuito por ahora; prueba en un rato";
+    } else if (reply.status == 400) {
+        why = "petición rechazada";
+        if (reply.body.find("API key not valid") != std::string::npos) why = "la clave no es válida";
+        if (reply.body.find("location is not supported") != std::string::npos) why = "no disponible en esta región";
+    } else if (reply.status >= 500) {
+        why = "su servidor está saturado; prueba otra vez";
+    } else {
+        why = "error " + std::to_string(reply.status);
+    }
+    return std::string(who) + ": " + why + " (HTTP " + std::to_string(reply.status) + ")";
+}
+
+std::string ExpertAi::GeminiBody(const std::string& question, bool with_thinking) const {
     JsonPtr root(cJSON_CreateObject());
     cJSON* system = cJSON_AddObjectToObject(root.get(), "system_instruction");
     cJSON* system_parts = cJSON_AddArrayToObject(system, "parts");
@@ -108,22 +135,48 @@ std::expected<std::string, std::string> ExpertAi::AskGemini(const std::string& k
     cJSON_AddItemToArray(system_parts, system_part);
 
     cJSON* contents = cJSON_AddArrayToObject(root.get(), "contents");
-    cJSON* message = cJSON_CreateObject();
-    cJSON_AddStringToObject(message, "role", "user");
-    cJSON* parts = cJSON_AddArrayToObject(message, "parts");
-    cJSON* part = cJSON_CreateObject();
-    cJSON_AddStringToObject(part, "text", question.c_str());
-    cJSON_AddItemToArray(parts, part);
-    cJSON_AddItemToArray(contents, message);
+    auto add = [&](const char* role, const std::string& text) {
+        cJSON* message = cJSON_CreateObject();
+        cJSON_AddStringToObject(message, "role", role);
+        cJSON* parts = cJSON_AddArrayToObject(message, "parts");
+        cJSON* part = cJSON_CreateObject();
+        cJSON_AddStringToObject(part, "text", text.c_str());
+        cJSON_AddItemToArray(parts, part);
+        cJSON_AddItemToArray(contents, message);
+    };
+    for (const auto& turn : history_) {
+        add("user", turn.first);
+        add("model", turn.second);
+    }
+    add("user", question);
 
     cJSON* config = cJSON_AddObjectToObject(root.get(), "generationConfig");
-    cJSON_AddNumberToObject(config, "maxOutputTokens", 6000);  // incluye el razonamiento interno
+    cJSON_AddNumberToObject(config, "maxOutputTokens", 3000);
+    if (with_thinking) {
+        // Poco razonamiento interno: contesta en pocos segundos
+        cJSON* thinking = cJSON_AddObjectToObject(config, "thinkingConfig");
+        cJSON_AddNumberToObject(thinking, "thinkingBudget", 512);
+    }
+    return Print(root.get());
+}
 
-    auto response = Post(kGeminiUrl, "x-goog-api-key", key, Print(root.get()));
+std::expected<std::string, std::string> ExpertAi::AskGemini(const std::string& key, const std::string& question) {
+    auto response = Post(kGeminiUrl, "x-goog-api-key", key, GeminiBody(question, true));
+    if (response && (response->status == 401 || response->status == 403)) {
+        // Algunas claves nuevas (AQ.) solo funcionan en la URL
+        ESP_LOGI(TAG, "Reintento con la clave en la URL");
+        response = Post(std::string(kGeminiUrl) + "?key=" + key, "", "", GeminiBody(question, true));
+    }
+    if (response && response->status == 400 && response->body.find("hinking") != std::string::npos) {
+        response = Post(kGeminiUrl, "x-goog-api-key", key, GeminiBody(question, false));
+    }
     if (!response) {
         return std::unexpected("Gemini: " + response.error());
     }
-    JsonPtr json(cJSON_Parse(response->c_str()));
+    if (response->status != 200) {
+        return std::unexpected(Explain("Gemini", *response));
+    }
+    JsonPtr json(cJSON_Parse(response->body.c_str()));
     const cJSON* candidates = json ? cJSON_GetObjectItem(json.get(), "candidates") : nullptr;
     const cJSON* first = cJSON_GetArrayItem(candidates, 0);
     const cJSON* content = first ? cJSON_GetObjectItem(first, "content") : nullptr;
@@ -137,9 +190,12 @@ std::expected<std::string, std::string> ExpertAi::AskGemini(const std::string& k
         answer += text->valuestring;
     }
     if (answer.empty()) {
-        return std::unexpected(std::string("Gemini no devolvió respuesta"));
+        return std::unexpected(std::string("Gemini: no devolvió respuesta (quizá la bloqueó su filtro)"));
     }
-    return Trim(answer);
+    answer = Trim(answer);
+    history_.emplace_back(question, answer);
+    while (history_.size() > kHistoryTurns) history_.pop_front();
+    return answer;
 }
 
 std::expected<std::string, std::string> ExpertAi::AskGroq(const std::string& key, const std::string& question) {
@@ -160,7 +216,10 @@ std::expected<std::string, std::string> ExpertAi::AskGroq(const std::string& key
     if (!response) {
         return std::unexpected("Groq: " + response.error());
     }
-    JsonPtr json(cJSON_Parse(response->c_str()));
+    if (response->status != 200) {
+        return std::unexpected(Explain("Groq", *response));
+    }
+    JsonPtr json(cJSON_Parse(response->body.c_str()));
     const cJSON* choices = json ? cJSON_GetObjectItem(json.get(), "choices") : nullptr;
     const cJSON* first = cJSON_GetArrayItem(choices, 0);
     const cJSON* message = first ? cJSON_GetObjectItem(first, "message") : nullptr;
@@ -181,17 +240,23 @@ void ExpertAi::RegisterTools() {
 
     McpServer::GetInstance().AddTool(
         "self.ai.ask_expert",
-        "Consulta a un modelo de IA experto que razona paso a paso (Gemini). Úsalo para preguntas difíciles: "
-        "matemáticas avanzadas, demostraciones, física, programación, dudas de estudio complejas o cuando no "
-        "estés seguro de la respuesta. Pasa en 'question' la pregunta completa con todo el contexto necesario. "
-        "Después cuenta la respuesta al usuario con tus palabras, sin acortarla demasiado. Tarda unos segundos. "
-        "Ask an expert reasoning model.",
-        PropertyList({Property("question", kPropertyTypeString)}),
+        "Habla con Gemini, una IA experta de Google que recuerda la conversación reciente. Úsalo para "
+        "preguntas difíciles (matemáticas, demostraciones, física, programación, estudio) y SIEMPRE que el "
+        "usuario diga 'modo Gemini' o 'pregúntale a Gemini': desde entonces pasa cada frase suya aquí tal cual "
+        "hasta que diga 'modo normal'. Pon new_topic=true si cambia de tema. Lee la respuesta con fidelidad. "
+        "Si devuelve un error, díselo al usuario tal cual. Ask Gemini.",
+        PropertyList({Property("question", kPropertyTypeString),
+                      Property("new_topic", kPropertyTypeBoolean, false)}),
         [this](const PropertyList& p) -> ToolResult {
             const std::string question = p["question"].value<std::string>();
             if (question.empty()) {
                 return std::unexpected(std::string("Falta la pregunta"));
             }
+            const int64_t now = esp_timer_get_time();
+            if (p["new_topic"].value<bool>() || now - last_use_us_ > kHistoryTimeoutUs) {
+                history_.clear();
+            }
+            last_use_us_ = now;
             std::string errors;
             const std::string gemini_key = Key("gemini_key", GEMINI_API_KEY);
             if (!gemini_key.empty()) {
