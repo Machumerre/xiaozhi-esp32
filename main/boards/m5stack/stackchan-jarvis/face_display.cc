@@ -334,7 +334,7 @@ void SparkBotDisplay::RenderAurora(bool listening, bool speaking, bool busy) {
         aurora_->Update(ticks_ * 0.04f);
         aurora_->RenderFull(aurora_buf_);
         lv_obj_invalidate(aurora_img_);
-    } else if (ticks_ % (talking ? 4 : 2) == 0) {  // ojos a 12 fps en reposo, 6 mientras habla
+    } else if (ticks_ % (talking ? 10 : 2) == 0) {  // ojos a 12 fps en reposo; casi quietos al hablar (el audio manda)
         int x0, y0, x1, y1;
         aurora_->RenderFeatures(aurora_buf_, x0, y0, x1, y1);
         lv_area_t area = {x0, y0, x1, y1};
