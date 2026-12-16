@@ -18,9 +18,12 @@ jobs:
           - artifact: stackchan-jarvis          # todo
             board: m5stack/stackchan-jarvis
             extra: ''
-          - artifact: stackchan-jarvis-ligero   # sin la cara Aurora (para comparar fluidez)
+          - artifact: stackchan-jarvis-diagnostico   # todo + medidor de rendimiento arriba
             board: m5stack/stackchan-jarvis
-            extra: '#define JARVIS_NO_AURORA 1'
+            extra: '#define JARVIS_DIAG 1'
+          - artifact: stackchan-jarvis-ligero-diagnostico   # sin cara Aurora + medidor
+            board: m5stack/stackchan-jarvis
+            extra: '#define JARVIS_NO_AURORA 1\n#define JARVIS_DIAG 1'
           - artifact: stackchan-original        # firmware oficial de xiaozhi, solo en español y con "Jarvis"
             board: m5stack/stackchan
             extra: ''
@@ -38,7 +41,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
-          printf '#pragma once\n#define GEMINI_API_KEY "%s"\n#define GROQ_API_KEY "%s"\n%s\n' \
+          printf '#pragma once\n#define GEMINI_API_KEY "%s"\n#define GROQ_API_KEY "%s"\n%b\n' \
             "$GEMINI_API_KEY" "$GROQ_API_KEY" '${{ matrix.extra }}' > main/boards/m5stack/stackchan-jarvis/secrets.h
 
       - name: Build ${{ matrix.artifact }}

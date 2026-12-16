@@ -35,6 +35,10 @@
 #include "companion.h"
 #include "expert_ai.h"
 #include "nav_screen.h"
+#include "perf_hud.h"
+#if __has_include("secrets.h")
+#include "secrets.h"
+#endif
 
 #define TAG "StackChanBoard"
 
@@ -1701,6 +1705,9 @@ public:
     }
 
     void InitializeJarvis() {
+#ifdef JARVIS_DIAG
+        PerfHud::Start();  // versión de diagnóstico: medidor de RAM, CPU, fps y wifi arriba
+#endif
         led_ring_ = new LedRing(py32_);
         InitializeTouch();
         InitializeProximity();

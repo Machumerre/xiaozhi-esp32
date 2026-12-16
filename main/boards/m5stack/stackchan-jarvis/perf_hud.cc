@@ -1,0 +1,73 @@
+#include "perf_hud.h"
+
+#include <esp_heap_caps.h>
+#include <esp_lvgl_port.h>
+#include <esp_timer.h>
+#include <esp_wifi.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+
+#include <cstdio>
+
+LV_FONT_DECLARE(font_console_13);
+
+namespace {
+
+lv_obj_t* g_label = nullptr;
+uint32_t g_frames = 0;
+int64_t g_last_us = 0;
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+configRUN_TIME_COUNTER_TYPE g_idle_last[2] = {0, 0};
+#endif
+
+void OnFlush(lv_event_t*) { ++g_frames; }
+
+void Update(lv_timer_t*) {
+    const int64_t now = esp_timer_get_time();
+    const float seconds = g_last_us ? (now - g_last_us) / 1e6f : 1.0f;
+    char cpu[32] = "CPU ?";
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+    int busy[2] = {0, 0};
+    for (int core = 0; core < 2; ++core) {
+        const configRUN_TIME_COUNTER_TYPE idle = ulTaskGetRunTimeCounter(xTaskGetIdleTaskHandleForCore(core));
+        if (g_last_us) {
+            const float idle_us = static_cast<float>(idle - g_idle_last[core]);
+            busy[core] = 100 - static_cast<int>(100.0f * idle_us / (seconds * 1e6f));
+            if (busy[core] < 0) busy[core] = 0;
+            if (busy[core] > 100) busy[core] = 100;
+        }
+        g_idle_last[core] = idle;
+    }
+    snprintf(cpu, sizeof(cpu), "CPU %d/%d%%", busy[0], busy[1]);
+#endif
+    const int fps = static_cast<int>(g_frames / seconds + 0.5f);
+    g_frames = 0;
+    g_last_us = now;
+
+    wifi_ap_record_t ap = {};
+    const int rssi = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+    char text[96];
+    snprintf(text, sizeof(text), "RAM %uK (min %uK) PSRAM %uK\n%s  %d fps  wifi %d dBm",
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), cpu, fps, rssi);
+    lv_label_set_text(g_label, text);
+}
+
+}  // namespace
+
+void PerfHud::Start() {
+    if (!lvgl_port_lock(0)) return;
+    g_label = lv_label_create(lv_layer_sys());
+    lv_obj_set_width(g_label, LV_PCT(100));
+    lv_obj_align(g_label, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_set_style_text_font(g_label, &font_console_13, 0);
+    lv_obj_set_style_text_color(g_label, lv_color_hex(0xFFFF66), 0);
+    lv_obj_set_style_bg_color(g_label, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(g_label, 190, 0);
+    lv_label_set_long_mode(g_label, LV_LABEL_LONG_MODE_WRAP);
+    lv_label_set_text(g_label, "midiendo...");
+    lv_display_add_event_cb(lv_display_get_default(), OnFlush, LV_EVENT_REFR_READY, nullptr);
+    lv_timer_create(Update, 1000, nullptr);
+    lvgl_port_unlock();
+}
