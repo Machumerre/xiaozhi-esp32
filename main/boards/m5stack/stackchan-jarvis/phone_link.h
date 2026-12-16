@@ -59,6 +59,8 @@ public:
     std::vector<Notice> GetNotices(size_t max);
     void ClearNotices();
     int phone_battery() const { return phone_battery_; }
+    int packets() const { return packets_; }        // paquetes recibidos (diagnóstico)
+    int nav_packets() const { return nav_packets_; }
     bool phone_charging() const { return phone_charging_; }
 
     // Órdenes al móvil
@@ -100,6 +102,8 @@ private:
     Music music_;
     std::vector<Notice> notices_;  // la más reciente al final
     int phone_battery_ = -1;
+    int packets_ = 0;
+    int nav_packets_ = 0;
     bool phone_charging_ = false;
 
     // Reensamblado de paquetes troceados (protocolo Chronos)

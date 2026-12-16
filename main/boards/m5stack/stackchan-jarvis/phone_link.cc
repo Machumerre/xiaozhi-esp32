@@ -220,7 +220,7 @@ void PhoneLink::InfoTimer(void* arg) { static_cast<PhoneLink*>(arg)->SendInfo();
 void PhoneLink::SendInfo() {
     // Versión de "reloj" compatible (1.9.1) y pantalla genérica
     const uint8_t info[] = {0xab, 0x00, 0x11, 0xff, 0x92, 0xc0, 1, 91, 0x00, 0xfb,
-                            0x1e, 0x40, 0xc0, 0x0e, 0x32, 0x28, 0x00, 0xe2, 0x00, 0x80};
+                            0x1e, 0x40, 0xc0, 0x0e, 0x32, 0x28, 0x00, 0xe2, 0x07, 0x80};  // 0x07: pantalla por defecto de la librería
     Notify(info, sizeof(info));
     int level = 100;
     bool charging = false, discharging = false;
@@ -312,6 +312,9 @@ void PhoneLink::OnWrite(const uint8_t* data, size_t length) {
 void PhoneLink::OnPacket(const uint8_t* d, size_t size) {
     const int len = static_cast<int>(size);
     if (len < 6 || d[0] != 0xAB) return;
+    ++packets_;
+    if (d[4] == 0xEF || d[4] == 0xEE) ++nav_packets_;
+    ESP_LOGI(TAG, "Paquete 0x%02X/0x%02X (%d bytes)", d[4], d[5], len);
     switch (d[4]) {
         case 0x91:  // batería del móvil
             if (d[3] == 0xFE && len >= 8) {

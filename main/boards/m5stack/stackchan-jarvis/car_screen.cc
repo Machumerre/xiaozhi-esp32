@@ -184,6 +184,7 @@ void CarScreen::Tick() {
         lv_obj_add_flag(toast_, LV_OBJ_FLAG_HIDDEN);
     }
     RefreshPhone();
+    if (!lv_obj_has_flag(idle_, LV_OBJ_FLAG_HIDDEN)) RefreshNavigation();
 }
 
 void CarScreen::RefreshPhone() {
@@ -237,8 +238,16 @@ void CarScreen::RefreshNavigation() {
         const char* hint = PhoneLink::Get().connected()
                                ? "Abre Google Maps y empieza una ruta"
                                : "Conecta el móvil: app Chronos > Jarvis";
-        if (!nav.directions.empty() && PhoneLink::Get().connected()) hint = nav.directions.c_str();
-        const std::string hint_text = kit::ScreenText(hint, 44);
+        std::string hint_text = hint;
+        if (!nav.directions.empty() && PhoneLink::Get().connected()) hint_text = nav.directions;
+        if (PhoneLink::Get().connected()) {
+            // Diagnóstico: cuántos datos llegan del móvil y cuántos son de Maps
+            char counts[48];
+            snprintf(counts, sizeof(counts), " (datos %d, Maps %d)", PhoneLink::Get().packets(),
+                     PhoneLink::Get().nav_packets());
+            hint_text = kit::ScreenText(hint_text, 26) + counts;
+        }
+        hint_text = kit::ScreenText(hint_text, 46);
         lv_label_set_text(idle_hint_, hint_text.c_str());
     }
 }
