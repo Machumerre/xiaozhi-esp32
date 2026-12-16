@@ -28,8 +28,11 @@
 
 namespace {
 
-constexpr char kGeminiUrl[] =
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent";
+// Si un modelo está saturado (HTTP 503) se prueba el siguiente
+constexpr const char* kGeminiModels[] = {"gemini-flash-lite-latest", "gemini-2.5-flash-lite", "gemini-flash-latest"};
+std::string GeminiUrl(const char* model) {
+    return std::string("https://generativelanguage.googleapis.com/v1beta/models/") + model + ":generateContent";
+}
 constexpr char kGroqUrl[] = "https://api.groq.com/openai/v1/chat/completions";
 constexpr char kGroqModel[] = "openai/gpt-oss-120b";
 constexpr size_t kMaxResponse = 64 * 1024;
@@ -161,14 +164,27 @@ std::string ExpertAi::GeminiBody(const std::string& question, bool with_thinking
 }
 
 std::expected<std::string, std::string> ExpertAi::AskGemini(const std::string& key, const std::string& question) {
-    auto response = Post(kGeminiUrl, "x-goog-api-key", key, GeminiBody(question, true));
-    if (response && (response->status == 401 || response->status == 403)) {
-        // Algunas claves nuevas (AQ.) solo funcionan en la URL
-        ESP_LOGI(TAG, "Reintento con la clave en la URL");
-        response = Post(std::string(kGeminiUrl) + "?key=" + key, "", "", GeminiBody(question, true));
-    }
-    if (response && response->status == 400 && response->body.find("hinking") != std::string::npos) {
-        response = Post(kGeminiUrl, "x-goog-api-key", key, GeminiBody(question, false));
+    std::expected<HttpReply, std::string> response = std::unexpected(std::string("sin modelos"));
+    bool key_in_url = false;
+    for (const char* model : kGeminiModels) {
+        const std::string url = GeminiUrl(model);
+        auto send = [&](bool thinking) {
+            return key_in_url ? Post(url + "?key=" + key, "", "", GeminiBody(question, thinking))
+                              : Post(url, "x-goog-api-key", key, GeminiBody(question, thinking));
+        };
+        response = send(true);
+        if (response && (response->status == 401 || response->status == 403) && !key_in_url) {
+            // Algunas claves nuevas (AQ.) solo funcionan en la URL
+            key_in_url = true;
+            response = send(true);
+        }
+        if (response && response->status == 400 && response->body.find("hinking") != std::string::npos) {
+            response = send(false);
+        }
+        const bool overloaded = response && (response->status == 503 || response->status == 500 ||
+                                             response->status == 404);
+        if (!overloaded) break;
+        ESP_LOGW(TAG, "%s no disponible (HTTP %d), pruebo otro modelo", model, response->status);
     }
     if (!response) {
         return std::unexpected("Gemini: " + response.error());
