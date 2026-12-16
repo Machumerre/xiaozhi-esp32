@@ -136,8 +136,21 @@ void PhoneLink::OnSync() {
     Advertise();
 }
 
+void PhoneLink::SetEnabled(bool on) {
+    enabled_ = on;
+    if (!started_) return;
+    if (on) {
+        if (conn_handle_ == 0xFFFF) Advertise();
+    } else {
+        ble_gap_adv_stop();
+        const uint16_t conn = conn_handle_;
+        if (conn != 0xFFFF) ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+    }
+}
+
 void PhoneLink::Advertise() {
     auto& self = Get();
+    if (!self.enabled_) return;
     ble_hs_adv_fields fields = {};
     fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
     fields.uuids128 = &kService;
@@ -166,6 +179,14 @@ int PhoneLink::GapEvent(ble_gap_event* event, void*) {
             if (event->connect.status == 0) {
                 self.conn_handle_ = event->connect.conn_handle;
                 ESP_LOGI(TAG, "Móvil conectado");
+                // Conexión "lenta" (cada 100-200 ms): Chronos manda pocos datos y así el wifi tiene
+                // la antena casi siempre para él
+                ble_gap_upd_params params = {};
+                params.itvl_min = 80;
+                params.itvl_max = 160;
+                params.latency = 4;
+                params.supervision_timeout = 600;
+                ble_gap_update_params(event->connect.conn_handle, &params);
                 self.Emit(Event::kConnection);
             } else {
                 Advertise();

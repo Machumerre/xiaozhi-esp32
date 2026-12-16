@@ -314,6 +314,12 @@ void CarScreen::SetCarMode(bool on, bool automatic) {
             lv_obj_add_flag(root_, LV_OBJ_FLAG_HIDDEN);
         }
     }
+    // El Bluetooth solo está encendido en el modo coche: así no le quita antena al wifi en casa
+    if (on) {
+        EnableBluetooth();
+    } else if (!keep_bluetooth_) {
+        PhoneLink::Get().SetEnabled(false);
+    }
     if (car_mode_ != on && on_car_mode) on_car_mode(on);
     car_mode_ = on;
     auto_mode_ = on && automatic;
@@ -390,10 +396,20 @@ void CarScreen::StartBluetooth() {
     link.on_event = [this](PhoneLink::Event event) {
         Application::GetInstance().Schedule([this, event]() { OnPhoneEvent(static_cast<int>(event)); });
     };
-    // NimBLE se arranca en su propia tarea para no frenar el arranque del robot
+}
+
+void CarScreen::EnableBluetooth() {
+    auto& link = PhoneLink::Get();
+    if (link.started()) {
+        link.SetEnabled(true);
+        return;
+    }
+    if (bluetooth_starting_) return;
+    bluetooth_starting_ = true;
+    // NimBLE se arranca en su propia tarea para no frenar al robot
     xTaskCreate(
         [](void*) {
-            vTaskDelay(pdMS_TO_TICKS(8000));
+            PhoneLink::Get().SetEnabled(true);
             if (!PhoneLink::Get().Start("Jarvis")) ESP_LOGE(TAG, "No se pudo arrancar el Bluetooth");
             vTaskDelete(nullptr);
         },
@@ -415,7 +431,10 @@ void CarScreen::RegisterTools() {
                 "llega. Phone status.",
                 PropertyList(), [](const PropertyList&) -> ToolResult {
                     auto& link = PhoneLink::Get();
-                    if (!link.started()) return std::string("El Bluetooth aún se está iniciando.");
+                    if (!link.started() || !link.enabled()) {
+                        return std::string("El Bluetooth del robot está apagado para que el wifi vaya fluido. "
+                                           "Se enciende con el modo coche (acción car_mode).");
+                    }
                     if (!link.connected()) {
                         return std::string("El móvil no está conectado. Debe abrir la app Chronos en Android y "
                                            "vincular el reloj llamado Jarvis.");
@@ -490,8 +509,9 @@ void CarScreen::RegisterTools() {
                 });
 
     mcp.AddTool("self.phone.car_mode",
-                "Activa o quita el modo coche: pantalla con Google Maps, música y hora; el cuello se queda "
-                "quieto. Se activa solo al empezar una ruta en Google Maps. Car mode on/off.",
+                "Activa o quita el modo coche: enciende el Bluetooth para conectar el móvil (Google Maps, "
+                "música, notificaciones), pone la pantalla del coche y deja el cuello quieto. Fuera del modo "
+                "coche el Bluetooth se apaga. Car mode on/off.",
                 PropertyList({Property("on", kPropertyTypeBoolean, true)}), [this](const PropertyList& p) -> ToolResult {
                     const bool on = p["on"].value<bool>();
                     user_off_ = !on;

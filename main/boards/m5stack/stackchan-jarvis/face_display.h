@@ -37,6 +37,7 @@ private:
     lv_obj_t* legacy_ = nullptr;  // ojos antiguos (ocultos cuando hay Aurora)
     int mood_ = 0;                // grupo de colores de la emoción actual
     int aurora_palette_ = -1;
+    int aurora_fade_ticks_ = 0;
     bool love_ = false;
     float eye_offset_ = 0, eye_scale_ = 1;
 

@@ -271,6 +271,16 @@ void SparkBotDisplay::RenderAurora(bool listening, bool speaking, bool busy) {
     if (mood != aurora_palette_) {
         aurora_palette_ = mood;
         aurora_->SetPalette(kPalettes[mood]);
+        aurora_fade_ticks_ = 40;  // repinta el fondo seguido mientras cambia de color
+    }
+    // Si hay otra pantalla encima (coche, tiempo, Pomodoro...), no se dibuja nada: ahorra CPU
+    lv_obj_t* top = lv_layer_top();
+    for (uint32_t i = 0; i < lv_obj_get_child_count(top); ++i) {
+        lv_obj_t* child = lv_obj_get_child(top, i);
+        if (!lv_obj_has_flag(child, LV_OBJ_FLAG_HIDDEN) && lv_obj_get_width(child) >= width_ &&
+            lv_obj_get_height(child) >= height_) {
+            return;
+        }
     }
 
     using S = AuroraFace::Shape;
@@ -310,12 +320,21 @@ void SparkBotDisplay::RenderAurora(bool listening, bool speaking, bool busy) {
         for (int i = 0; i < 7; ++i) aurora_->mouth[i] = 0;
     }
 
-    const uint32_t full_every = night_active_ ? 12 : 6;
-    if (ticks_ % full_every == 0) {
+    // El fondo se mueve muy despacio: basta repintarlo cada 2 s (y nunca mientras escucha o habla,
+    // que es cuando el audio necesita la CPU). Los ojos van a ~8 fotogramas por segundo.
+    const bool talking = listening || speaking;
+    bool full = false;
+    if (aurora_fade_ticks_ > 0) {
+        --aurora_fade_ticks_;
+        full = ticks_ % 8 == 0;
+    } else if (!talking) {
+        full = ticks_ % (night_active_ ? 100 : 50) == 0;
+    }
+    if (full) {
         aurora_->Update(ticks_ * 0.04f);
         aurora_->RenderFull(aurora_buf_);
         lv_obj_invalidate(aurora_img_);
-    } else if (ticks_ % 2 == 0) {
+    } else if (ticks_ % 3 == 0) {
         int x0, y0, x1, y1;
         aurora_->RenderFeatures(aurora_buf_, x0, y0, x1, y1);
         lv_area_t area = {x0, y0, x1, y1};

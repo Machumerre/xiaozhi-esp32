@@ -85,7 +85,7 @@ void AuroraFace::Update(float t) {
         a.g += (b.g - a.g) * k;
         a.b += (b.b - a.b) * k;
     };
-    for (int i = 0; i < 4; ++i) ease(blob_[i], blob_target_[i], 0.3f);
+    for (int i = 0; i < 4; ++i) ease(blob_[i], blob_target_[i], 0.45f);
     ease(top_, top_target_, 0.5f);
     ease(bottom_, bottom_target_, 0.5f);
     bright_ += (bright_target_ - bright_) * 0.3f;

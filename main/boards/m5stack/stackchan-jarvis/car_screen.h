@@ -19,7 +19,7 @@ public:
     explicit CarScreen(Display* display);
 
     void RegisterTools();
-    void StartBluetooth();  // llamar unos segundos después de arrancar
+    void StartBluetooth();  // prepara los eventos; la radio se enciende con el modo coche
 
     bool car_mode() const { return car_mode_; }
     // 0 nada, 1 giro cerca (<150 m), 2 giro inminente (<50 m)
@@ -36,6 +36,8 @@ private:
     bool auto_mode_ = false;     // lo encendió la navegación, no el usuario
     bool user_off_ = false;      // el usuario lo apagó: no volver a encender solo en este viaje
     std::string last_song_;
+    bool bluetooth_starting_ = false;
+    bool keep_bluetooth_ = false;
 
     // Objetos LVGL
     lv_obj_t* root_ = nullptr;
@@ -66,6 +68,7 @@ private:
 
     void Build();
     void SetCarMode(bool on, bool automatic);
+    void EnableBluetooth();
     void RefreshAll();
     void RefreshNavigation();
     void RefreshIcon();

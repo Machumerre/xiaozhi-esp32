@@ -50,6 +50,9 @@ public:
     static PhoneLink& Get();
 
     bool Start(const char* name);
+    // Encender/apagar la radio Bluetooth (comparte antena con el wifi: apagado, el wifi va mejor)
+    void SetEnabled(bool on);
+    bool enabled() const { return enabled_; }
     bool started() const { return started_; }
     bool connected() const { return conn_handle_ != 0xFFFF; }
 
@@ -92,6 +95,7 @@ private:
     static void InfoTimer(void* arg);
 
     bool started_ = false;
+    volatile bool enabled_ = true;
     volatile uint16_t conn_handle_ = 0xFFFF;
     std::string name_ = "Jarvis";
     uint8_t own_addr_type_ = 0;
