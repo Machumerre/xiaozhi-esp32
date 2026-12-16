@@ -1513,8 +1513,6 @@ private:
                 display_settings.SetString("theme", "dark");
             }
         }
-        // Pantalla fluida: 40 líneas y doble búfer (≈50 KB de RAM interna con DMA)
-        SpiLcdDisplay::SetBufferConfig(40, true);
         display_ = new JarvisDisplay(panel_io, panel, DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X,
                                      DISPLAY_OFFSET_Y, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
     }

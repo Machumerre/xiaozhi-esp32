@@ -1,6 +1,9 @@
 #include "phone_link.h"
 
 #include "board.h"
+#include "sdkconfig.h"
+
+#if CONFIG_BT_NIMBLE_ENABLED
 
 #include <esp_log.h>
 #include <esp_timer.h>
@@ -459,3 +462,23 @@ void PhoneLink::OnPacket(const uint8_t* d, size_t size) {
             break;
     }
 }
+
+#else  // Firmware sin Bluetooth: el enlace con el móvil no está disponible
+
+PhoneLink& PhoneLink::Get() {
+    static PhoneLink instance;
+    return instance;
+}
+bool PhoneLink::Start(const char*) { return false; }
+void PhoneLink::SetEnabled(bool on) { enabled_ = on; }
+bool PhoneLink::SendMusic(MusicCommand) { return false; }
+bool PhoneLink::SetVolume(int) { return false; }
+bool PhoneLink::FindPhone(bool) { return false; }
+PhoneLink::Navigation PhoneLink::GetNavigation() { return {}; }
+PhoneLink::Music PhoneLink::GetMusic() { return {}; }
+std::vector<PhoneLink::Notice> PhoneLink::GetNotices(size_t) { return {}; }
+void PhoneLink::ClearNotices() {}
+int PhoneLink::GapEvent(ble_gap_event*, void*) { return 0; }
+int PhoneLink::Access(uint16_t, uint16_t, ble_gatt_access_ctxt*, void*) { return 0; }
+
+#endif  // CONFIG_BT_NIMBLE_ENABLED

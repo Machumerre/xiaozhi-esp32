@@ -15,18 +15,7 @@
                 "CONFIG_CAMERA_GC0308_AUTO_DETECT_DVP_INTERFACE_SENSOR=y",
                 "CONFIG_CAMERA_GC0308_DVP_YUV422_320X240_20FPS=y",
                 "CONFIG_USE_HOTSPOT_WIFI_PROVISIONING=y",
-                "CONFIG_MMAP_FILE_NAME_LENGTH=32",
-                "CONFIG_BT_ENABLED=y",
-                "CONFIG_BT_NIMBLE_ENABLED=y",
-                "CONFIG_BT_CONTROLLER_ENABLED=y",
-                "CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1",
-                "CONFIG_BT_NIMBLE_ROLE_CENTRAL=n",
-                "CONFIG_BT_NIMBLE_ROLE_OBSERVER=n",
-                "CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y",
-                "CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=517",
-                "CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=6144",
-                "CONFIG_BT_NIMBLE_SECURITY_ENABLE=n",
-                "CONFIG_BT_NIMBLE_NVS_PERSIST=n"
+                "CONFIG_MMAP_FILE_NAME_LENGTH=32"
             ]
         }
     ]

@@ -6,6 +6,7 @@
 #include "phone_link.h"
 #include "screen_kit.h"
 #include "tool_group.h"
+#include "sdkconfig.h"
 
 #include <esp_heap_caps.h>
 #include <esp_log.h>
@@ -434,6 +435,10 @@ void CarScreen::RegisterTools() {
                 "llega. Phone status.",
                 PropertyList(), [](const PropertyList&) -> ToolResult {
                     auto& link = PhoneLink::Get();
+#if !CONFIG_BT_NIMBLE_ENABLED
+                    return std::string("Esta versión del firmware no lleva Bluetooth (se quitó para que vaya "
+                                       "fluido), así que no puede conectar con el móvil.");
+#endif
                     if (!link.started() || !link.enabled()) {
                         return std::string("El Bluetooth del robot está apagado para que el wifi vaya fluido. "
                                            "Se enciende con el modo coche (acción car_mode).");
