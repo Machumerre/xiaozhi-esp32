@@ -308,7 +308,10 @@ void CarScreen::SetCarMode(bool on, bool automatic) {
         Build();
         if (on) {
             RefreshAll();
-            lv_obj_remove_flag(root_, LV_OBJ_FLAG_HIDDEN);
+            if (lv_obj_has_flag(root_, LV_OBJ_FLAG_HIDDEN)) {
+                lv_obj_remove_flag(root_, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_fade_in(root_, 220, 0);  // entrada suave
+            }
             lv_obj_move_foreground(root_);
         } else {
             lv_obj_add_flag(root_, LV_OBJ_FLAG_HIDDEN);

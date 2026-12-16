@@ -65,6 +65,18 @@ public:
     SpiLcdDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_handle_t panel, int width,
                   int height, int offset_x, int offset_y, bool mirror_x, bool mirror_y,
                   bool swap_xy);
+
+    // Tamaño del búfer de dibujo (líneas) y doble búfer. Por defecto 20 líneas y búfer simple;
+    // una placa con RAM de sobra puede pedir más antes de crear la pantalla para que vaya más fluida
+    // (con doble búfer LVGL dibuja el siguiente trozo mientras el anterior viaja por SPI).
+    static void SetBufferConfig(int lines, bool double_buffer) {
+        buffer_lines_ = lines;
+        double_buffer_ = double_buffer;
+    }
+
+private:
+    static inline int buffer_lines_ = 20;
+    static inline bool double_buffer_ = false;
 };
 
 // RGB LCD display
