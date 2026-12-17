@@ -38,6 +38,7 @@
 #include "nav_screen.h"
 #include "perf_hud.h"
 #include "watch_face.h"
+#include "notes_screen.h"
 #include <esp_lvgl_port.h>
 #include <cctype>
 #if __has_include("secrets.h")
@@ -1048,6 +1049,7 @@ private:
     ExpertAi* expert_ai_ = nullptr;
     CarScreen* car_screen_ = nullptr;
     WatchFace* watch_face_ = nullptr;
+    NotesScreen* notes_screen_ = nullptr;
     NavScreen* nav_screen_ = nullptr;
     PowerSaveTimer* power_save_timer_;
 
@@ -1705,6 +1707,7 @@ public:
                 EnterWifiConfigMode();
                 return;
             }
+            if (notes_screen_ != nullptr && notes_screen_->HandleTap()) return;  // notas: página siguiente
             if (study_screens_ != nullptr && study_screens_->HandleTap()) return;
             app.ToggleChatState();
         }
@@ -1821,6 +1824,8 @@ public:
         expert_ai_->RegisterTools();
         nav_screen_ = new NavScreen(display_);
         nav_screen_->RegisterTools();
+        notes_screen_ = new NotesScreen(display_);
+        notes_screen_->RegisterTools();
 
         // Móvil por Bluetooth: Google Maps, música, notificaciones y modo coche
         car_screen_ = new CarScreen(display_);
