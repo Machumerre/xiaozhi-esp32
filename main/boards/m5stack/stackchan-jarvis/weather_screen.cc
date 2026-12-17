@@ -5,6 +5,8 @@
 #include "display/display.h"
 #include "mcp_server.h"
 #include "tool_group.h"
+#include "screen_kit.h"
+LV_FONT_DECLARE(font_bar_26);
 #include "settings.h"
 #include "web_search_format.h"
 
@@ -15,6 +17,7 @@
 #include <freertos/task.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -300,32 +303,31 @@ const char* WeatherScreen::DescribeSpoken(int code) {
 
 // --- Dibujo -------------------------------------------------------------------------
 
+// Tiempo estilo Instinct a pantalla completa: icono a la izquierda, temperatura grande, y una
+// fila de cuatro datos abajo separados por líneas finas.
 void WeatherScreen::Build() {
     if (root_ != nullptr) {
         return;
     }
     root_ = kit::Overlay();
-    kit::Corners(root_);
-    // Barra superior: lugar a la izquierda, cuándo a la derecha
-    place_label_ = kit::Text(root_, 18, 8, 136, &font_mono_14, kit::kHudCyan, LV_TEXT_ALIGN_LEFT,
-                             LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-    when_label_ = kit::Text(root_, 150, 8, 72, &font_mono_14, kit::kHudDim, LV_TEXT_ALIGN_RIGHT);
-    kit::HLine(root_, 18, 30, 204);
+    lv_obj_set_style_pad_all(root_, 0, 0);
+    place_label_ = kit::Text(root_, 12, 6, 210, &font_mono_20, 0xF2F2EE, LV_TEXT_ALIGN_LEFT,
+                             LV_LABEL_LONG_MODE_DOTS);
+    when_label_ = kit::Text(root_, 220, 8, 88, &font_mono_14, kit::kHudDim, LV_TEXT_ALIGN_RIGHT);
+    kit::HLine(root_, 0, 32, 320, 0x3A3A38);
 
-    icon_box_ = kit::Group(root_, 8, 32, 112, 108);
-    temp_label_ = kit::Text(root_, 112, 52, 128, &font_mono_56, kit::kWhite, LV_TEXT_ALIGN_CENTER,
-                            LV_LABEL_LONG_MODE_CLIP);
-    lv_obj_set_style_text_letter_space(temp_label_, -2, 0);
+    icon_box_ = kit::Group(root_, 14, 38, 112, 108);
+    temp_label_ = kit::Text(root_, 140, 46, 170, &font_mono_80, 0xF2F2EE, LV_TEXT_ALIGN_LEFT, LV_LABEL_LONG_MODE_CLIP);
+    desc_label_ = kit::Text(root_, 140, 134, 172, &font_mono_20, 0xF2F2EE, LV_TEXT_ALIGN_LEFT,
+                            LV_LABEL_LONG_MODE_DOTS);
+    kit::HLine(root_, 10, 168, 300, 0x3A3A38);
 
-    desc_label_ = kit::Centered(root_, 142, &font_mono_20, kit::kWhite, 224,
-                                LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-    kit::HLine(root_, 18, 172, 204);
-
-    static const char* kTitles[4] = {"MÍN", "MÁX", "KM/H", "LLUVIA"};
+    static const char* kTitles[4] = {"M\u00CDN", "M\u00C1X", "KM/H", "LLUVIA"};
     for (int i = 0; i < 4; ++i) {
-        lv_obj_t* title = kit::Text(root_, i * 60, 178, 60, &font_mono_14, kit::kHudDim);
+        lv_obj_t* title = kit::Text(root_, 12 + i * 76, 176, 70, &font_mono_14, kit::kHudDim, LV_TEXT_ALIGN_LEFT);
         lv_label_set_text(title, kTitles[i]);
-        values_[i] = kit::Text(root_, i * 60, 196, 60, &font_mono_20, kit::kWhite);
+        values_[i] = kit::Text(root_, 12 + i * 76, 196, 70, &font_bar_26, 0xF2F2EE, LV_TEXT_ALIGN_LEFT);
+        if (i > 0) kit::Box(root_, 4 + i * 76, 176, 1, 50, 0, 0x3A3A38);
     }
     timer_ = lv_timer_create(&WeatherScreen::TimerCallback, 500, this);
 }
@@ -395,33 +397,31 @@ void WeatherScreen::Show(const Report& report) {
     Build();
     BuildIcon(report.code, report.is_day);
 
-    std::string place = "\u25B8 " + kit::ScreenText(report.place, 40);
+    std::string place = kit::ScreenText(report.place, 40);
+    for (auto& c : place) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
     lv_label_set_text(place_label_, place.c_str());
     lv_label_set_text(when_label_, report.day_name.empty() ? "AHORA" : DayName(report.day_name.c_str(), false));
     lv_label_set_text(desc_label_, Describe(report.code));
 
     // Temperatura grande con color según el frío o el calor
-    auto temp_color = [](int t) -> uint32_t {
-        return t <= 0 ? 0x7FD6FF : (t <= 15 ? 0xE6F7FF : (t <= 25 ? 0xFFD27A : 0xFF8A50));
-    };
     char text[16];
     const int shown = std::max(-99, std::min(99, report.temperature));
-    snprintf(text, sizeof(text), shown <= -10 ? "%d" : "%d\u00B0", shown);
+    snprintf(text, sizeof(text), "%d", shown);  // la fuente grande solo tiene cifras
     lv_label_set_text(temp_label_, text);
-    kit::SetColor(temp_label_, temp_color(report.temperature));
+    
 
     snprintf(text, sizeof(text), "%d\u00B0", report.temp_min);
     lv_label_set_text(values_[0], text);
-    kit::SetColor(values_[0], 0x7FD6FF);
+    
     snprintf(text, sizeof(text), "%d\u00B0", report.temp_max);
     lv_label_set_text(values_[1], text);
-    kit::SetColor(values_[1], 0xFF8A50);
+    
     snprintf(text, sizeof(text), "%d", report.wind);
     lv_label_set_text(values_[2], text);
-    kit::SetColor(values_[2], report.wind >= 50 ? 0xFF6E6E : 0xE6F7FF);
+    
     snprintf(text, sizeof(text), "%d%%", report.rain_probability);
     lv_label_set_text(values_[3], text);
-    kit::SetColor(values_[3], 0x4FC3F7);
+    
 
     visible_until_ = lv_tick_get() + kShowMs;
     lv_obj_remove_flag(root_, LV_OBJ_FLAG_HIDDEN);

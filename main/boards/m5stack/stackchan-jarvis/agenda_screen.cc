@@ -7,6 +7,8 @@
 #include "mcp_server.h"
 #include "tool_group.h"
 #include "screen_kit.h"
+LV_FONT_DECLARE(font_mono_18);
+LV_FONT_DECLARE(font_bar_26);
 #include "settings.h"
 
 #include <esp_log.h>
@@ -32,8 +34,8 @@ const char* kDayShort[7] = {"LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM"};
 const char* kDaySpoken[7] = {"lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"};
 const char* kDayLetters[7] = {"L", "M", "X", "J", "V", "S", "D"};
 
-constexpr uint32_t kEventColor = 0xFFB300;
-constexpr uint32_t kExamColor = 0xFF6E6E;
+constexpr uint32_t kEventColor = 0xF2F2EE;
+constexpr uint32_t kExamColor = 0xF2F2EE;
 
 int64_t DaysFromCivil(int y, int m, int d) {
     y -= m <= 2;
@@ -218,41 +220,43 @@ void AgendaScreen::Tick() {
 // Pantalla
 // ---------------------------------------------------------------------------
 
+// Agenda estilo Instinct a pantalla completa (320): lista con la hora grande y el evento más
+// cercano en negativo; mes en rejilla con el día de hoy en blanco.
 void AgendaScreen::Build() {
     if (root_ != nullptr) {
         return;
     }
     root_ = kit::Overlay();
-    kit::Corners(root_);
-    title_label_ = kit::Text(root_, 18, 8, 150, &font_mono_14, kit::kHudCyan, LV_TEXT_ALIGN_LEFT);
-    right_label_ = kit::Text(root_, 160, 8, 62, &font_mono_14, kit::kHudDim, LV_TEXT_ALIGN_RIGHT);
-    kit::HLine(root_, 18, 30, 204);
+    lv_obj_set_style_pad_all(root_, 0, 0);
+    title_label_ = kit::Text(root_, 12, 6, 220, &font_mono_20, 0xF2F2EE, LV_TEXT_ALIGN_LEFT);
+    right_label_ = kit::Text(root_, 220, 8, 88, &font_mono_14, kit::kHudDim, LV_TEXT_ALIGN_RIGHT);
+    kit::HLine(root_, 0, 32, 320, 0x3A3A38);
 
-    // Vista de mes: 7 columnas x 6 filas
-    month_view_ = kit::Group(root_, 0, 0, 240, 240);
+    // Mes: 7 columnas x 6 filas
+    month_view_ = kit::Group(root_, 0, 0, 320, 240);
     for (int c = 0; c < 7; ++c) {
-        lv_obj_t* letter = kit::Text(month_view_, 8 + c * 32, 36, 32, &font_mono_14, c >= 5 ? 0x2E6676 : kit::kHudDim);
+        lv_obj_t* letter = kit::Text(month_view_, 6 + c * 44, 36, 44, &font_mono_14, kit::kHudDim);
         lv_label_set_text(letter, kDayLetters[c]);
     }
     for (int i = 0; i < 42; ++i) {
-        const int x = 8 + (i % 7) * 32;
-        const int y = 56 + (i / 7) * 29;
-        cell_bg_[i] = kit::Box(month_view_, x + 4, y, 24, 24, LV_RADIUS_CIRCLE, 0x000000);
-        cell_label_[i] = kit::Text(month_view_, x, y + 3, 32, &font_mono_14, 0xE6F7FF);
-        cell_dot_[i] = kit::Box(month_view_, x + 14, y + 23, 4, 4, LV_RADIUS_CIRCLE, kEventColor);
+        const int x = 6 + (i % 7) * 44;
+        const int y = 56 + (i / 7) * 30;
+        cell_bg_[i] = kit::Box(month_view_, x + 7, y, 30, 26, 3, 0x000000);
+        cell_label_[i] = kit::Text(month_view_, x, y + 3, 44, &font_mono_18, 0xF2F2EE);
+        cell_dot_[i] = kit::Box(month_view_, x + 19, y + 24, 6, 3, 0, kEventColor);
     }
 
-    // Vista de lista: próximos días
-    list_view_ = kit::Group(root_, 0, 0, 240, 240);
-    for (int i = 0; i < 6; ++i) {
-        const int y = 42 + i * 30;
-        row_date_[i] = kit::Text(list_view_, 14, y, 54, &font_mono_14, kit::kHudDim, LV_TEXT_ALIGN_LEFT);
-        row_time_[i] = kit::Text(list_view_, 68, y, 46, &font_mono_14, kit::kHudCyan, LV_TEXT_ALIGN_LEFT);
-        row_title_[i] = kit::Text(list_view_, 116, y, 112, &font_mono_14, 0xFFFFFF, LV_TEXT_ALIGN_LEFT,
-                                  LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-        if (i < 5) kit::HLine(list_view_, 14, y + 23, 212, 0x0F2A33);
+    // Lista: próximos eventos, 4 filas grandes
+    list_view_ = kit::Group(root_, 0, 0, 320, 240);
+    for (int i = 0; i < 4; ++i) {
+        const int y = 40 + i * 49;
+        row_bg_[i] = kit::Box(list_view_, 6, y, 308, 45, 0, 0x000000);
+        row_time_[i] = kit::Text(row_bg_[i], 8, 8, 64, &font_bar_26, 0xF2F2EE, LV_TEXT_ALIGN_LEFT);
+        row_title_[i] = kit::Text(row_bg_[i], 78, 3, 222, &font_mono_20, 0xF2F2EE, LV_TEXT_ALIGN_LEFT,
+                                  LV_LABEL_LONG_MODE_DOTS);
+        row_date_[i] = kit::Text(row_bg_[i], 78, 25, 222, &font_mono_14, kit::kHudDim, LV_TEXT_ALIGN_LEFT);
     }
-    empty_label_ = kit::Centered(list_view_, 110, &font_mono_20, kit::kHudDim);
+    empty_label_ = kit::Text(list_view_, 0, 110, 320, &font_mono_20, kit::kHudDim);
     lv_label_set_text(empty_label_, "Nada a la vista");
 
     hide_timer_ = lv_timer_create(&AgendaScreen::HideCallback, 500, this);
@@ -283,7 +287,7 @@ void AgendaScreen::ShowMonth(int year, int month, const std::vector<Event>& even
     DisplayLockGuard lock(display_);
     Build();
     char text[32];
-    snprintf(text, sizeof(text), "▸ %s %d", kMonthNames[month - 1], year);
+    snprintf(text, sizeof(text), "%s %d", kMonthNames[month - 1], year);
     lv_label_set_text(title_label_, text);
 
     struct tm local = {};
@@ -313,7 +317,7 @@ void AgendaScreen::ShowMonth(int year, int month, const std::vector<Event>& even
         lv_label_set_text(cell_label_[i], text);
         const int64_t days = first + day - 1;
         const bool weekend = i % 7 >= 5;
-        uint32_t color = days < today ? 0x3A5560 : (weekend ? 0x8FB8C4 : 0xE6F7FF);
+        uint32_t color = days < today ? 0x4A4A47 : (weekend ? 0xA8A8A4 : 0xF2F2EE);
 
         bool has_event = false, has_exam = false;
         for (const auto& e : events) {
@@ -330,8 +334,8 @@ void AgendaScreen::ShowMonth(int year, int month, const std::vector<Event>& even
             lv_obj_set_style_border_color(cell_bg_[i], lv_color_hex(kExamColor), 0);
         }
         if (days == today) {
-            lv_obj_set_style_bg_color(cell_bg_[i], lv_color_hex(kit::kHudCyan), 0);
-            color = 0x001A20;
+            lv_obj_set_style_bg_color(cell_bg_[i], lv_color_hex(0xF2F2EE), 0);
+            color = 0x000000;
         }
         kit::SetColor(cell_label_[i], color);
     }
@@ -342,45 +346,42 @@ void AgendaScreen::ShowUpcoming(const std::vector<Event>& events, int64_t today,
     DisplayLockGuard lock(display_);
     Build();
     char text[48];
-    snprintf(text, sizeof(text), "▸ PRÓXIMOS %d DÍAS", days);
+    snprintf(text, sizeof(text), "PR\u00D3XIMOS %d D\u00CDAS", days);
     lv_label_set_text(title_label_, text);
     lv_label_set_text(right_label_, "");
 
     int row = 0;
-    int64_t last_day = -1;
     for (const auto& e : events) {
-        if (row >= 6) break;
+        if (row >= 4) break;
         const int64_t d = e.Days();
         if (d < today || d >= today + days) continue;
-        if (d != last_day) {
-            if (d == today) {
-                snprintf(text, sizeof(text), "HOY");
-            } else if (d == today + 1) {
-                snprintf(text, sizeof(text), "MAÑANA");
-            } else {
-                snprintf(text, sizeof(text), "%s %d", kDayShort[Weekday(d)], e.day);
-            }
-            last_day = d;
-        } else {
-            text[0] = '\0';
-        }
-        lv_label_set_text(row_date_[row], text);
         if (e.hour >= 0) {
             snprintf(text, sizeof(text), "%02d:%02d", e.hour, e.minute);
         } else {
-            snprintf(text, sizeof(text), e.exam ? "EXAM" : "—");
+            snprintf(text, sizeof(text), "%s", e.exam ? "EXAM" : "D\u00CDA");
         }
         lv_label_set_text(row_time_[row], text);
-        kit::SetColor(row_time_[row], e.exam ? kExamColor : kit::kHudCyan);
         const std::string title = kit::ScreenText(e.title, 40);
         lv_label_set_text(row_title_[row], title.c_str());
-        kit::SetColor(row_title_[row], e.exam ? kExamColor : 0xFFFFFF);
+        if (d == today) {
+            snprintf(text, sizeof(text), "HOY%s", e.exam ? " \u00B7 EXAMEN" : "");
+        } else if (d == today + 1) {
+            snprintf(text, sizeof(text), "MA\u00D1ANA%s", e.exam ? " \u00B7 EXAMEN" : "");
+        } else {
+            snprintf(text, sizeof(text), "%s %d%s", kDayShort[Weekday(d)], e.day, e.exam ? " \u00B7 EXAMEN" : "");
+        }
+        lv_label_set_text(row_date_[row], text);
+        // El primero, en negativo (como el evento actual del Instinct)
+        const bool first = row == 0;
+        lv_obj_set_style_bg_color(row_bg_[row], lv_color_hex(first ? 0xF2F2EE : 0x000000), 0);
+        kit::SetColor(row_time_[row], first ? 0x000000 : 0xF2F2EE);
+        kit::SetColor(row_title_[row], first ? 0x000000 : 0xF2F2EE);
+        kit::SetColor(row_date_[row], first ? 0x3A3A38 : kit::kHudDim);
+        lv_obj_remove_flag(row_bg_[row], LV_OBJ_FLAG_HIDDEN);
         row++;
     }
-    for (int i = row; i < 6; ++i) {
-        lv_label_set_text(row_date_[i], "");
-        lv_label_set_text(row_time_[i], "");
-        lv_label_set_text(row_title_[i], "");
+    for (int i = row; i < 4; ++i) {
+        lv_obj_add_flag(row_bg_[i], LV_OBJ_FLAG_HIDDEN);
     }
     if (row == 0) {
         lv_obj_remove_flag(empty_label_, LV_OBJ_FLAG_HIDDEN);

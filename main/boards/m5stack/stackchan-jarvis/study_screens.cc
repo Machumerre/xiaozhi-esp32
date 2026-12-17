@@ -5,6 +5,11 @@
 #include "assets/lang_config.h"
 #include "display/display.h"
 #include "companion.h"
+#include <cstring>
+LV_FONT_DECLARE(font_mono_18);
+LV_FONT_DECLARE(font_mono_14);
+LV_FONT_DECLARE(font_bar_26);
+LV_FONT_DECLARE(font_seg_34);
 #include "mcp_server.h"
 #include "tool_group.h"
 #include "screen_kit.h"
@@ -26,11 +31,7 @@ constexpr int64_t kMinuteUs = 60 * kSecondUs;
 constexpr int64_t kExamScreenUs = 15 * kSecondUs;
 constexpr size_t kMaxExams = 12;
 
-lv_color_t ColorStudy() { return lv_color_hex(0x00E676); }
-lv_color_t ColorBreak() { return lv_color_hex(0x2F8CFF); }
-lv_color_t ColorPause() { return lv_color_hex(0xB388FF); }
-lv_color_t ColorExam() { return lv_color_hex(0xC3A6FF); }
-lv_color_t ColorOff() { return lv_color_hex(0x16201B); }
+lv_color_t ColorExam() { return lv_color_hex(0xF2F2EE); }
 lv_color_t ColorText() { return lv_color_hex(0xE6EEF0); }
 lv_color_t ColorBlack() { return lv_color_hex(0x000000); }
 
@@ -174,39 +175,67 @@ void StudyScreens::SaveExams(const std::vector<Exam>& exams) {
 // Construcción de la interfaz (siempre con la pantalla bloqueada)
 // ---------------------------------------------------------------------------
 
+// Pomodoro estilo Instinct: anillo blanco grueso con la cuenta atrás en números de segmentos a la
+// izquierda; fase, materia, racha y tiempo de hoy en columna a la derecha. Todo sin transparencias.
 void StudyScreens::BuildPomodoroUi() {
     if (pomo_root_ != nullptr) {
         return;
     }
     pomo_root_ = CreateRoot();
+    lv_obj_set_style_pad_all(pomo_root_, 0, 0);  // pantalla completa de 320, sin márgenes
+
+    // Barra de arriba como en el resto del estilo
+    lv_obj_t* name = lv_label_create(pomo_root_);
+    lv_obj_set_pos(name, 12, 6);
+    lv_obj_set_style_text_font(name, &font_mono_14, 0);
+    lv_obj_set_style_text_color(name, lv_color_hex(kit::kHudDim), 0);
+    lv_label_set_text(name, "POMODORO");
+    CreateBox(pomo_root_, 0, 26, 320, 1, 0, lv_color_hex(0x3A3A38));
 
     pomo_arc_ = lv_arc_create(pomo_root_);
     lv_obj_remove_style_all(pomo_arc_);
-    lv_obj_set_size(pomo_arc_, 224, 224);
-    lv_obj_center(pomo_arc_);
+    lv_obj_set_size(pomo_arc_, 164, 164);
+    lv_obj_set_pos(pomo_arc_, 22, 44);
     lv_arc_set_rotation(pomo_arc_, 270);
     lv_arc_set_bg_angles(pomo_arc_, 0, 360);
     lv_arc_set_range(pomo_arc_, 0, 1000);
     lv_arc_set_value(pomo_arc_, 1000);
     lv_obj_remove_flag(pomo_arc_, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_arc_width(pomo_arc_, 8, LV_PART_MAIN);
-    lv_obj_set_style_arc_color(pomo_arc_, ColorOff(), LV_PART_MAIN);
-    lv_obj_set_style_arc_width(pomo_arc_, 8, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(pomo_arc_, ColorStudy(), LV_PART_INDICATOR);
-    lv_obj_set_style_arc_rounded(pomo_arc_, true, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(pomo_arc_, 2, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(pomo_arc_, lv_color_hex(0x4A4A47), LV_PART_MAIN);
+    lv_obj_set_style_arc_width(pomo_arc_, 10, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(pomo_arc_, ColorText(), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(pomo_arc_, false, LV_PART_INDICATOR);
 
-    pomo_phase_label_ = CreateLabel(pomo_root_, 50, 170, ColorStudy());
-    lv_obj_set_style_text_letter_space(pomo_phase_label_, 1, 0);
+    pomo_time_label_ = lv_label_create(pomo_root_);
+    lv_obj_set_pos(pomo_time_label_, 22, 106);
+    lv_obj_set_width(pomo_time_label_, 164);
+    lv_obj_set_style_text_align(pomo_time_label_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(pomo_time_label_, &font_seg_34, 0);
+    lv_obj_set_style_text_color(pomo_time_label_, ColorText(), 0);
+    lv_label_set_text(pomo_time_label_, "");
 
-    pomo_time_label_ = CreateLabel(pomo_root_, 74, 200, ColorText(), &font_mono_56);
-    lv_obj_set_style_text_letter_space(pomo_time_label_, -2, 0);
-
-    pomo_subject_label_ = CreateLabel(pomo_root_, 146, 160, lv_color_hex(0xB0BEC5), &font_mono_20);
+    auto column = [this](int y, const lv_font_t* font, uint32_t color) {
+        lv_obj_t* label = lv_label_create(pomo_root_);
+        lv_obj_set_pos(label, 202, y);
+        lv_obj_set_width(label, 112);
+        lv_obj_set_style_text_font(label, font, 0);
+        lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+        lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+        lv_label_set_text(label, "");
+        return label;
+    };
+    pomo_phase_label_ = column(40, &font_bar_26, 0xF2F2EE);
+    pomo_subject_label_ = column(70, &font_mono_18, kit::kHudDim);
+    lv_label_set_text(column(104, &font_mono_14, kit::kHudDim), "RACHA");
+    pomo_streak_label_ = column(120, &font_bar_26, 0xF2F2EE);
+    lv_label_set_text(column(152, &font_mono_14, kit::kHudDim), "HOY");
+    pomo_today_label_ = column(168, &font_bar_26, 0xF2F2EE);
 
     for (int i = 0; i < 4; ++i) {
-        pomo_dots_[i] = CreateBox(pomo_root_, 88 + i * 18, 182, 10, 10, LV_RADIUS_CIRCLE, ColorOff());
+        pomo_dots_[i] = CreateBox(pomo_root_, 204 + i * 22, 210, 14, 14, 2, ColorBlack());
         lv_obj_set_style_border_width(pomo_dots_[i], 2, 0);
-        lv_obj_set_style_border_color(pomo_dots_[i], ColorOff(), 0);
+        lv_obj_set_style_border_color(pomo_dots_[i], ColorText(), 0);
     }
 }
 
@@ -251,39 +280,39 @@ void StudyScreens::RenderLocked() {
     int mm = std::min(99, secs / 60);
     int ss = secs % 60;
 
-    lv_color_t color = paused_ ? ColorPause() : (phase_ == Phase::kStudy ? ColorStudy() : ColorBreak());
     int value = phase_total_us_ > 0 ? static_cast<int>(remaining * 1000 / phase_total_us_) : 0;
-    lv_arc_set_value(pomo_arc_, value);
-    lv_obj_set_style_arc_color(pomo_arc_, color, LV_PART_INDICATOR);
+    if (lv_arc_get_value(pomo_arc_) != value) lv_arc_set_value(pomo_arc_, value);
 
-    // Los dos puntos parpadean mientras corre el tiempo
-    char time_text[24];
+    // Los dos puntos parpadean mientras corre el tiempo (en pausa, fijos)
+    char text[32];
     const bool colon = paused_ || (secs % 2 == 0);
-    snprintf(time_text, sizeof(time_text), colon ? "%02d:%02d" : "%02d %02d", mm, ss);
-    lv_label_set_text(pomo_time_label_, time_text);
-    lv_obj_set_style_text_color(pomo_time_label_, paused_ ? ColorPause() : ColorText(), 0);
+    snprintf(text, sizeof(text), colon ? "%02d:%02d" : "%02d!%02d", mm, ss);  // '!' = segmento apagado
+    lv_label_set_text(pomo_time_label_, text);
 
-    const char* phase_text = "\u25CF ESTUDIO";
+    const char* phase_text = "ESTUDIO";
     if (paused_) {
-        phase_text = "\u25CF PAUSA";
+        phase_text = "PAUSA";
     } else if (phase_ == Phase::kBreak) {
-        phase_text = (completed_ > 0 && completed_ % 4 == 0) ? "\u25CF DESCANSO LARGO" : "\u25CF DESCANSO";
+        phase_text = (completed_ > 0 && completed_ % 4 == 0) ? "DESCANSO+" : "DESCANSO";
     }
-    lv_label_set_text(pomo_phase_label_, phase_text);
-    lv_obj_set_style_text_color(pomo_phase_label_, color, 0);
+    if (strcmp(lv_label_get_text(pomo_phase_label_), phase_text) != 0) lv_label_set_text(pomo_phase_label_, phase_text);
 
-    std::string subject_line = phase_ == Phase::kStudy ? subject_ : "Levántate y estira";
-    lv_label_set_text(pomo_subject_label_, subject_line.c_str());
+    std::string subject_line = phase_ == Phase::kStudy ? subject_ : "Lev\u00E1ntate y estira";
+    for (auto& c : subject_line) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
+    if (subject_line != lv_label_get_text(pomo_subject_label_)) lv_label_set_text(pomo_subject_label_, subject_line.c_str());
+
+    const auto stats = Companion::Get().GetSnapshot();
+    snprintf(text, sizeof(text), "%d D\u00CDA%s", stats.streak, stats.streak == 1 ? "" : "S");
+    if (strcmp(lv_label_get_text(pomo_streak_label_), text) != 0) lv_label_set_text(pomo_streak_label_, text);
+    snprintf(text, sizeof(text), "%d H %02d", stats.today_minutes / 60, stats.today_minutes % 60);
+    if (strcmp(lv_label_get_text(pomo_today_label_), text) != 0) lv_label_set_text(pomo_today_label_, text);
 
     int filled = completed_ % 4;
     if (phase_ == Phase::kBreak && completed_ > 0 && completed_ % 4 == 0) {
         filled = 4;
     }
     for (int i = 0; i < 4; ++i) {
-        bool done = i < filled;
-        bool current = !done && i == filled && phase_ == Phase::kStudy;
-        lv_obj_set_style_bg_color(pomo_dots_[i], done ? color : ColorBlack(), 0);
-        lv_obj_set_style_border_color(pomo_dots_[i], (done || current) ? color : ColorOff(), 0);
+        lv_obj_set_style_bg_color(pomo_dots_[i], i < filled ? ColorText() : ColorBlack(), 0);
     }
 }
 

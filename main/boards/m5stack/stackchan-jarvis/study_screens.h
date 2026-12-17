@@ -59,6 +59,8 @@ private:
     lv_obj_t* pomo_subject_label_ = nullptr;
     lv_obj_t* pomo_time_label_ = nullptr;
     lv_obj_t* pomo_dots_[4] = {};
+    lv_obj_t* pomo_streak_label_ = nullptr;
+    lv_obj_t* pomo_today_label_ = nullptr;
 
     lv_obj_t* exam_root_ = nullptr;
     lv_obj_t* exam_top_label_ = nullptr;

@@ -44,9 +44,10 @@ private:
     lv_obj_t* cell_bg_[42] = {};
     lv_obj_t* cell_label_[42] = {};
     lv_obj_t* cell_dot_[42] = {};
-    lv_obj_t* row_date_[6] = {};
-    lv_obj_t* row_time_[6] = {};
-    lv_obj_t* row_title_[6] = {};
+    lv_obj_t* row_bg_[4] = {};
+    lv_obj_t* row_date_[4] = {};
+    lv_obj_t* row_time_[4] = {};
+    lv_obj_t* row_title_[4] = {};
     lv_obj_t* empty_label_ = nullptr;
     lv_timer_t* hide_timer_ = nullptr;
     uint32_t visible_until_ = 0;

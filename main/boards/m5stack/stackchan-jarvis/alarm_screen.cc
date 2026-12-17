@@ -8,6 +8,7 @@
 #include "mcp_server.h"
 #include "tool_group.h"
 #include "screen_kit.h"
+LV_FONT_DECLARE(font_seg_56);
 #include "settings.h"
 
 #include <esp_log.h>
@@ -33,15 +34,6 @@ bool LocalNow(struct tm& local) {
     time_t now = time(nullptr);
     localtime_r(&now, &local);
     return local.tm_year >= 2025 - 1900;
-}
-
-uint32_t Lerp(uint32_t a, uint32_t b, int32_t t /* 0..1000 */) {
-    auto channel = [&](int shift) {
-        int ca = (a >> shift) & 0xFF;
-        int cb = (b >> shift) & 0xFF;
-        return static_cast<uint32_t>(ca + (cb - ca) * t / 1000) << shift;
-    };
-    return channel(16) | channel(8) | channel(0);
 }
 
 std::string Lower(std::string text) {
@@ -293,12 +285,9 @@ void AlarmScreen::SetSunrise(void* obj, int32_t progress) {
     if (self->sky_ == nullptr) {
         return;
     }
-    // El cielo pasa de noche a amanecer y el sol sube por detrás del horizonte
-    lv_obj_set_style_bg_color(self->sky_, lv_color_hex(Lerp(0x050A1C, 0x1F3C78, progress)), 0);
-    lv_obj_set_style_bg_grad_color(self->sky_, lv_color_hex(Lerp(0x14102A, 0xFF8A3D, progress)), 0);
-    lv_obj_set_y(self->sun_, 230 - 80 * progress / 1000);
-    lv_obj_set_style_bg_color(self->sun_, lv_color_hex(Lerp(0xC2410C, 0xFFC93C, progress)), 0);
-    lv_obj_set_style_shadow_opa(self->sun_, static_cast<lv_opa_t>(60 + 160 * progress / 1000), 0);
+    // Estilo Instinct: el sol (un círculo blanco) sube por detrás del horizonte. Sin degradados ni
+    // sombras, que eran carísimos de dibujar.
+    lv_obj_set_y(self->sun_, 214 - 64 * progress / 1000);
 }
 
 void AlarmScreen::Build() {
@@ -306,30 +295,23 @@ void AlarmScreen::Build() {
         return;
     }
     root_ = kit::Overlay();
+    lv_obj_set_style_pad_all(root_, 0, 0);
+    sky_ = kit::Box(root_, 0, 0, 320, 240, 0, 0x000000);
 
-    sky_ = kit::Box(root_, 0, 0, 240, 240, 0, 0x050A1C);
-    lv_obj_set_style_bg_grad_dir(sky_, LV_GRAD_DIR_VER, 0);
-    lv_obj_set_style_bg_grad_color(sky_, lv_color_hex(0x14102A), 0);
+    sun_ = kit::Box(root_, 125, 214, 70, 70, LV_RADIUS_CIRCLE, 0x000000);
+    lv_obj_set_style_border_width(sun_, 4, 0);
+    lv_obj_set_style_border_color(sun_, lv_color_hex(0xF2F2EE), 0);
 
-    sun_ = kit::Box(root_, 75, 230, 90, 90, LV_RADIUS_CIRCLE, 0xC2410C);
-    lv_obj_set_style_shadow_width(sun_, 40, 0);
-    lv_obj_set_style_shadow_spread(sun_, 6, 0);
-    lv_obj_set_style_shadow_color(sun_, lv_color_hex(0xFF8A3D), 0);
-
-    // Suelo con la línea del horizonte tipo visor
-    lv_obj_t* ground = kit::Box(root_, 0, 192, 240, 48, 0, 0x04060C);
+    // Horizonte: tapa la parte del sol que aún no ha salido
+    lv_obj_t* ground = kit::Box(root_, 0, 186, 320, 54, 0, 0x000000);
     lv_obj_set_style_border_side(ground, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_style_border_width(ground, 2, 0);
-    lv_obj_set_style_border_color(ground, lv_color_hex(0xFFB36B), 0);
+    lv_obj_set_style_border_color(ground, lv_color_hex(0xF2F2EE), 0);
 
-    kit::Corners(root_, 0xFFD9A8);
-    title_label_ = kit::Centered(root_, 22, &font_mono_14, 0xFFE6C7, 200);
-    lv_obj_set_style_text_letter_space(title_label_, 2, 0);
-    time_label_ = kit::Centered(root_, 40, &font_mono_56, 0xFFFFFF, 220);
-    lv_obj_set_style_text_letter_space(time_label_, -2, 0);
-    hint_label_ = kit::Centered(root_, 206, &font_mono_14, 0xFFB36B, 220);
-    lv_label_set_text(hint_label_, "PULSA EL BOTÓN");
-    kit::Loop(hint_label_, kit::SetOpacity, 60, 255, 700, 0, true);
+    title_label_ = kit::Text(root_, 0, 14, 320, &font_mono_20, 0xF2F2EE);
+    time_label_ = kit::Text(root_, 0, 50, 320, &font_seg_56, 0xF2F2EE);
+    hint_label_ = kit::Text(root_, 0, 204, 320, &font_mono_14, 0xA8A8A4);
+    lv_label_set_text(hint_label_, "TOCA LA PANTALLA");
 }
 
 void AlarmScreen::ShowScreen(bool show) {
@@ -345,7 +327,7 @@ void AlarmScreen::ShowScreen(bool show) {
     std::string title;
     {
         std::lock_guard<std::mutex> guard(mutex_);
-        title = ring_label_.empty() ? std::string("▸ BUENOS DÍAS") : "▸ " + kit::ScreenText(ring_label_, 22);
+        title = ring_label_.empty() ? std::string("BUENOS D\u00CDAS") : kit::ScreenText(ring_label_, 30);
     }
     lv_label_set_text(title_label_, title.c_str());
 
@@ -380,7 +362,7 @@ void AlarmScreen::UpdateTime() {
         return;
     }
     char text[24];
-    snprintf(text, sizeof(text), (local.tm_sec % 2 == 0) ? "%02d:%02d" : "%02d %02d", local.tm_hour, local.tm_min);
+    snprintf(text, sizeof(text), (local.tm_sec % 2 == 0) ? "%02d:%02d" : "%02d!%02d", local.tm_hour, local.tm_min);
     lv_label_set_text(time_label_, text);
     lv_obj_move_foreground(root_);
 }
