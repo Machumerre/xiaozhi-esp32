@@ -1513,7 +1513,15 @@ private:
         ESP_LOGI(TAG, "init PY32 IO expander (I2C 0x%02X)", Py32IoExpander::DEFAULT_ADDR);
         py32_ = new Py32IoExpander(i2c_bus_);
         uint8_t version = 0;
-        if (!py32_->Begin(&version)) {
+        // Al encender en frío, el chip de la base arranca más tarde que el ESP32: si se le pregunta
+        // una sola vez no contesta, y entonces ni se encienden los servos ni las luces (justo lo que
+        // pasaba al apagar y encender). Como el firmware oficial de M5Stack: reintentar hasta ~2 s.
+        bool py32_ok = false;
+        for (int attempt = 0; attempt < 10 && !py32_ok; ++attempt) {
+            py32_ok = py32_->Begin(&version);
+            if (!py32_ok) vTaskDelay(pdMS_TO_TICKS(200));
+        }
+        if (!py32_ok) {
             delete py32_;
             py32_ = nullptr;
             // Same rule as the sensors: a missing base ring costs the robot a light, not a boot.
