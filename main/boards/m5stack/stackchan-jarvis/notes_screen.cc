@@ -142,7 +142,7 @@ void NotesScreen::RenderPage() {
     const int pages = std::max(1, (total + kPerPage - 1) / kPerPage);
     page_ = std::min(page_, pages - 1);
     lv_label_set_text(title_, shown_title_.c_str());
-    char text[32];
+    char text[64];
     if (pages > 1) {
         snprintf(text, sizeof(text), "%d \u00B7 P\u00C1G %d/%d", total, page_ + 1, pages);
     } else {
@@ -215,7 +215,7 @@ void NotesScreen::RegisterTools() {
                     time_t now = time(nullptr);
                     struct tm lt = {};
                     localtime_r(&now, &lt);
-                    char date[8];
+                    char date[24];
                     snprintf(date, sizeof(date), "%02d/%02d", lt.tm_mday, lt.tm_mon + 1);
                     {
                         std::lock_guard<std::mutex> guard(mutex_);
