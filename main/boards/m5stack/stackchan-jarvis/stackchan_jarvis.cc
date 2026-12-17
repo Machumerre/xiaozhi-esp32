@@ -1806,7 +1806,9 @@ public:
 #else
         PerfHud::Start(false);
 #endif
+#ifndef JARVIS_NO_LEDS
         led_ring_ = new LedRing(py32_);
+#endif
         InitializeTouch();
         InitializeProximity();
         static_cast<SparkBotDisplay*>(display_)->RegisterTools();

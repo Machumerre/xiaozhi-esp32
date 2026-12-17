@@ -21,6 +21,9 @@ jobs:
           - artifact: stackchan-jarvis-diagnostico   # todo + medidor de rendimiento arriba
             board: m5stack/stackchan-jarvis
             extra: '#define JARVIS_DIAG 1'
+          - artifact: stackchan-jarvis-sin-luces   # diagnóstico sin el aro de luces (prueba del cuello)
+            board: m5stack/stackchan-jarvis
+            extra: '#define JARVIS_DIAG 1\n#define JARVIS_NO_LEDS 1'
           - artifact: stackchan-original        # firmware oficial de xiaozhi, solo en español y con "Jarvis"
             board: m5stack/stackchan
             extra: ''
