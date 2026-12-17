@@ -6,6 +6,8 @@
 #include "mcp_server.h"
 #include <esp_app_desc.h>
 #include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <algorithm>
 #include <cctype>
 #include <climits>
@@ -440,9 +442,9 @@ void McpServer::DoToolCall(McpRequestContext context, std::shared_ptr<McpTool> t
             return;
         }
     }
-    Application::GetInstance().Schedule([this, context = std::move(context), tool = std::move(tool),
-                                         arguments = std::move(arguments),
-                                         response_sender = std::move(response_sender)]() {
+    const std::string tool_name = tool->name();
+    auto run = [this, context = std::move(context), tool = std::move(tool), arguments = std::move(arguments),
+                response_sender = std::move(response_sender)]() {
         auto result = tool->Call(arguments, context);
         if (!result) {
             if (context.modern) {
@@ -456,5 +458,25 @@ void McpServer::DoToolCall(McpRequestContext context, std::shared_ptr<McpTool> t
             return;
         }
         ReplyResult(context, *result, response_sender);
-    });
+    };
+    if (background_tools_.count(tool_name) == 0) {
+        Application::GetInstance().Schedule(std::move(run));
+        return;
+    }
+    // Tarea propia para las herramientas lentas: la respuesta sale por SendMcpMessage, que ya pasa
+    // al bucle principal por su cuenta.
+    auto* job = new std::function<void()>(std::move(run));
+    auto worker = [](void* arg) {
+        auto* fn = static_cast<std::function<void()>*>(arg);
+        (*fn)();
+        delete fn;
+        vTaskDelete(nullptr);
+    };
+    if (xTaskCreate(worker, "mcp_slow", 10240, job, 3, nullptr) != pdPASS) {
+        ESP_LOGW(TAG, "Sin memoria para la tarea de %s: se ejecuta en el bucle principal", tool_name.c_str());
+        Application::GetInstance().Schedule([job]() {
+            (*job)();
+            delete job;
+        });
+    }
 }

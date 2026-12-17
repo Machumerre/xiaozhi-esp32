@@ -23,6 +23,11 @@ configRUN_TIME_COUNTER_TYPE g_idle_last[2] = {0, 0};
 void OnFlush(lv_event_t*) { ++g_frames; }
 
 void Update(lv_timer_t*) {
+    if (lv_obj_has_flag(g_label, LV_OBJ_FLAG_HIDDEN)) {
+        g_frames = 0;
+        g_last_us = 0;
+        return;  // oculto: no gasta nada
+    }
     const int64_t now = esp_timer_get_time();
     const float seconds = g_last_us ? (now - g_last_us) / 1e6f : 1.0f;
     char cpu[32] = "CPU ?";
@@ -67,7 +72,7 @@ void Update(lv_timer_t*) {
 
 }  // namespace
 
-void PerfHud::Start() {
+void PerfHud::Start(bool visible) {
     if (!lvgl_port_lock(0)) return;
     g_label = lv_label_create(lv_layer_sys());
     lv_obj_set_width(g_label, LV_PCT(100));
@@ -78,7 +83,18 @@ void PerfHud::Start() {
     lv_obj_set_style_bg_opa(g_label, 190, 0);
     lv_label_set_long_mode(g_label, LV_LABEL_LONG_MODE_WRAP);
     lv_label_set_text(g_label, "midiendo...");
+    if (!visible) lv_obj_add_flag(g_label, LV_OBJ_FLAG_HIDDEN);
     lv_display_add_event_cb(lv_display_get_default(), OnFlush, LV_EVENT_REFR_READY, nullptr);
     lv_timer_create(Update, 1000, nullptr);
+    lvgl_port_unlock();
+}
+
+void PerfHud::Toggle() {
+    if (g_label == nullptr || !lvgl_port_lock(100)) return;
+    if (lv_obj_has_flag(g_label, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_remove_flag(g_label, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(g_label, LV_OBJ_FLAG_HIDDEN);
+    }
     lvgl_port_unlock();
 }

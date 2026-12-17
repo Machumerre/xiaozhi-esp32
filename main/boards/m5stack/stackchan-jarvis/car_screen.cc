@@ -28,17 +28,16 @@ LV_FONT_DECLARE(font_console_48);
 namespace {
 
 constexpr int kIcon = 96;
-constexpr uint32_t kBg = 0x070818;
-constexpr uint32_t kBg2 = 0x1B1240;
-constexpr uint32_t kSoft = 0xAEB6E8;
-constexpr uint32_t kAmber = 0xFFB547;
+constexpr uint32_t kBg = 0x000000;
+constexpr uint32_t kBg2 = 0x000000;
+constexpr uint32_t kSoft = 0x8A8A86;
+constexpr uint32_t kAmber = 0x000000;  // aviso de giro: tarjeta en negativo (blanca con letras negras)
 
 lv_obj_t* Glass(lv_obj_t* parent, int x, int y, int w, int h, int radius) {
-    lv_obj_t* obj = kit::Box(parent, x, y, w, h, radius, 0xFFFFFF);
-    lv_obj_set_style_bg_opa(obj, 22, 0);
+    // Estilo Instinct: marco fino, sin transparencias (más barato de dibujar)
+    lv_obj_t* obj = kit::Box(parent, x, y, w, h, radius, 0x000000);
     lv_obj_set_style_border_width(obj, 1, 0);
-    lv_obj_set_style_border_color(obj, lv_color_hex(0xFFFFFF), 0);
-    lv_obj_set_style_border_opa(obj, 60, 0);
+    lv_obj_set_style_border_color(obj, lv_color_hex(0x6E6E6A), 0);
     return obj;
 }
 
@@ -131,9 +130,9 @@ void CarScreen::Build() {
     trip_ = kit::Text(root_, 12, 170, 296, &font_console_13, kSoft);
 
     // Música
-    music_ = Glass(root_, 12, 194, 296, 36, 18);
-    music_dot_ = kit::Box(music_, 14, 13, 10, 10, LV_RADIUS_CIRCLE, 0x3B4270);
-    music_label_ = kit::Text(music_, 32, 8, 252, &font_console_16, 0xFFFFFF, LV_TEXT_ALIGN_LEFT,
+    music_ = kit::Box(root_, 0, 200, 320, 40, 0, 0xF2F2EE);  // barra blanca abajo, como el Instinct
+    music_dot_ = kit::Box(music_, 14, 15, 10, 10, LV_RADIUS_CIRCLE, 0x000000);
+    music_label_ = kit::Text(music_, 32, 10, 276, &font_console_16, 0x000000, LV_TEXT_ALIGN_LEFT,
                              LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
 
     // Aviso de notificación
@@ -220,11 +219,16 @@ void CarScreen::RefreshNavigation() {
 
         const int meters = Meters(nav.title);
         turn_alert_ = meters < 0 ? 0 : (meters <= 50 ? 2 : (meters <= 150 ? 1 : 0));
-        const uint32_t accent = turn_alert_ > 0 ? kAmber : 0xFFFFFF;
-        kit::SetColor(distance_, accent);
-        lv_obj_set_style_border_color(card_, lv_color_hex(accent), 0);
-        lv_obj_set_style_border_opa(card_, turn_alert_ > 0 ? 200 : 60, 0);
-        lv_obj_set_style_border_width(card_, turn_alert_ > 0 ? 2 : 1, 0);
+        // Giro cerca: la tarjeta se pone en negativo (blanca) para que se vea de reojo
+        const bool alert = turn_alert_ > 0;
+        lv_obj_set_style_bg_color(card_, lv_color_hex(alert ? 0xF2F2EE : 0x000000), 0);
+        kit::SetColor(distance_, alert ? 0x000000 : 0xFFFFFF);
+        kit::SetColor(directions_, alert ? 0x000000 : 0xDDDDDA);
+        static bool last_alert = false;
+        if (alert != last_alert) {
+            last_alert = alert;
+            RefreshIcon();  // la flecha cambia de color con la tarjeta
+        }
         if (!nav.has_icon) lv_obj_add_flag(icon_, LV_OBJ_FLAG_HIDDEN);
     } else {
         turn_alert_ = 0;
@@ -233,9 +237,7 @@ void CarScreen::RefreshNavigation() {
         lv_label_set_text(distance_, "");
         lv_label_set_text(directions_, "");
         lv_label_set_text(trip_, "");
-        lv_obj_set_style_border_color(card_, lv_color_hex(0xFFFFFF), 0);
-        lv_obj_set_style_border_opa(card_, 60, 0);
-        lv_obj_set_style_border_width(card_, 1, 0);
+        lv_obj_set_style_bg_color(card_, lv_color_hex(0x000000), 0);
         const char* hint = PhoneLink::Get().connected()
                                ? "Abre Google Maps y empieza una ruta"
                                : "Conecta el móvil: app Chronos > Jarvis";
@@ -261,7 +263,7 @@ void CarScreen::RefreshIcon() {
         lv_obj_add_flag(icon_, LV_OBJ_FLAG_HIDDEN);
         return;
     }
-    const uint32_t on = 0xFF000000u | (turn_alert_ > 0 ? kAmber : 0xFFFFFF);
+    const uint32_t on = 0xFF000000u | (turn_alert_ > 0 ? 0x000000 : 0xFFFFFF);
     for (int y = 0; y < 48; ++y) {
         for (int x = 0; x < 48; ++x) {
             const int bit = y * 48 + x;
@@ -283,7 +285,9 @@ void CarScreen::RefreshMusic() {
     if (text.empty()) text = PhoneLink::Get().connected() ? "Nada sonando" : "Sin música";
     text = kit::ScreenText(text, 80);
     lv_label_set_text(music_label_, text.c_str());
-    lv_obj_set_style_bg_color(music_dot_, lv_color_hex(music.playing ? 0x34D399 : 0x3B4270), 0);
+    lv_obj_set_style_bg_opa(music_dot_, music.playing ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(music_dot_, 2, 0);
+    lv_obj_set_style_border_color(music_dot_, lv_color_hex(0x000000), 0);
 }
 
 void CarScreen::RefreshAll() {
@@ -309,10 +313,7 @@ void CarScreen::SetCarMode(bool on, bool automatic) {
         Build();
         if (on) {
             RefreshAll();
-            if (lv_obj_has_flag(root_, LV_OBJ_FLAG_HIDDEN)) {
-                lv_obj_remove_flag(root_, LV_OBJ_FLAG_HIDDEN);
-                lv_obj_fade_in(root_, 220, 0);  // entrada suave
-            }
+            lv_obj_remove_flag(root_, LV_OBJ_FLAG_HIDDEN);
             lv_obj_move_foreground(root_);
         } else {
             lv_obj_add_flag(root_, LV_OBJ_FLAG_HIDDEN);

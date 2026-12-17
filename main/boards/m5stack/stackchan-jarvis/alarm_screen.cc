@@ -515,3 +515,30 @@ void AlarmScreen::RegisterTools() {
 
     ESP_LOGI(TAG, "Herramientas de alarma registradas (%u alarmas)", static_cast<unsigned>(alarms_.size()));
 }
+
+std::string AlarmScreen::NextAlarm() {
+    struct tm local = {};
+    if (!LocalNow(local)) return "";
+    std::lock_guard<std::mutex> guard(mutex_);
+    const int now_min = local.tm_hour * 60 + local.tm_min;
+    const int weekday = (local.tm_wday + 6) % 7;  // lunes = 0
+    int best = -1, best_h = 0, best_m = 0;
+    for (const Alarm& alarm : alarms_) {
+        for (int d = 0; d <= 7; ++d) {
+            const int wd = (weekday + d) % 7;
+            if (alarm.days != 0 && !(alarm.days & (1 << wd))) continue;
+            const int until = d * 1440 + alarm.hour * 60 + alarm.minute - now_min;
+            if (until <= 0) continue;
+            if (best < 0 || until < best) {
+                best = until;
+                best_h = alarm.hour;
+                best_m = alarm.minute;
+            }
+            break;
+        }
+    }
+    if (best < 0) return "";
+    char text[8];
+    snprintf(text, sizeof(text), "%02d:%02d", best_h, best_m);
+    return text;
+}

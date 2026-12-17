@@ -17,6 +17,8 @@ class AgendaScreen {
 public:
     explicit AgendaScreen(Display* display);
     void RegisterTools();
+    // Próximo evento (no examen) para la esfera: when = "10:00", "MAÑANA" o "JUE"
+    bool NextEvent(std::string& when, std::string& title);
 
 private:
     struct Event {

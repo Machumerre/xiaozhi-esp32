@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cstdio>
 #include <ctime>
 #include <sstream>
@@ -528,4 +529,41 @@ void AgendaScreen::RegisterTools() {
         });
 
     ESP_LOGI(TAG, "Agenda lista (%u eventos)", static_cast<unsigned>(events_.size()));
+}
+
+bool AgendaScreen::NextEvent(std::string& when, std::string& title) {
+    time_t now = time(nullptr);
+    struct tm local = {};
+    localtime_r(&now, &local);
+    if (local.tm_year + 1900 < 2024) return false;
+    const int64_t today = DaysFromCivil(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday);
+    const int64_t now_key = today * 1440 + local.tm_hour * 60 + local.tm_min;
+    std::lock_guard<std::mutex> guard(mutex_);
+    const Event* best = nullptr;
+    int64_t best_key = INT64_MAX;
+    for (const Event& e : events_) {
+        const int64_t day = e.Days();
+        const int64_t key = day * 1440 + (e.hour < 0 ? 0 : e.hour * 60 + e.minute);
+        const bool upcoming = e.hour < 0 ? day >= today : key >= now_key;
+        if (upcoming && key < best_key) {
+            best_key = key;
+            best = &e;
+        }
+    }
+    if (best == nullptr) return false;
+    static const char* kShort[7] = {"LUN", "MAR", "MI\u00C9", "JUE", "VIE", "S\u00C1B", "DOM"};
+    char text[16];
+    const int64_t day = best->Days();
+    if (day == today && best->hour >= 0) {
+        snprintf(text, sizeof(text), "%02d:%02d", best->hour, best->minute);
+    } else if (day == today) {
+        snprintf(text, sizeof(text), "HOY");
+    } else if (day == today + 1) {
+        snprintf(text, sizeof(text), "MA\u00D1ANA");
+    } else {
+        snprintf(text, sizeof(text), "%s", kShort[Weekday(day)]);
+    }
+    when = text;
+    title = best->title;
+    return true;
 }

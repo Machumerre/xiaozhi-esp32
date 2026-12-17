@@ -14,6 +14,7 @@
 #include <esp_lcd_ili9341.h>
 #include <esp_timer.h>
 #include "esp_video.h"
+#include <cstdlib>
 #include <cmath>           // lroundf, for the neck easing in ServoNeck::Advance
 #include "feetech_scs.h"   // the MIT SCS bus driver
 #include "mcp_server.h"    // the device-side tool surface
@@ -36,6 +37,9 @@
 #include "expert_ai.h"
 #include "nav_screen.h"
 #include "perf_hud.h"
+#include "watch_face.h"
+#include <esp_lvgl_port.h>
+#include <cctype>
 #if __has_include("secrets.h")
 #include "secrets.h"
 #endif
@@ -783,8 +787,34 @@ private:
             neck_->StartMove(0, BOOT_INIT_PITCH_DEG, 2500);  // de noche, quieto y mirando al frente
             return;
         }
-        neck_->StartMove(Rand(-28, 28), Rand(BOOT_INIT_PITCH_DEG, 16), Rand(1200, 2200));
+        // Movimiento libre y variado, como un bicho curioso:
+        //  - mirada nueva a otro sitio (lo normal)
+        //  - vistazo rápido a un lado y vuelta (algo le ha llamado la atención)
+        //  - mirar arriba un momento, como pensando
+        const int kind = Rand(0, 99);
+        if (glance_back_) {
+            glance_back_ = false;
+            neck_->StartMove(home_yaw_, home_pitch_, Rand(700, 1100));
+            next_wander_ms_ = now + Rand(5000, 12000);
+        } else if (kind < 25) {
+            home_yaw_ = Rand(-20, 20);
+            home_pitch_ = Rand(BOOT_INIT_PITCH_DEG, 14);
+            neck_->StartMove(Rand(0, 1) ? Rand(45, 70) : -Rand(45, 70), Rand(8, 20), Rand(450, 700));
+            glance_back_ = true;
+            next_wander_ms_ = now + Rand(1200, 2200);  // vuelve enseguida
+        } else if (kind < 35) {
+            neck_->StartMove(Rand(-15, 15), Rand(24, 34), Rand(900, 1400));
+            next_wander_ms_ = now + Rand(4000, 8000);
+        } else {
+            home_yaw_ = Rand(-42, 42);
+            home_pitch_ = Rand(BOOT_INIT_PITCH_DEG, 18);
+            neck_->StartMove(home_yaw_, home_pitch_, Rand(1000, 2000));
+            next_wander_ms_ = now + Rand(6000, 15000);
+        }
     }
+    bool glance_back_ = false;
+    int home_yaw_ = 0;
+    int home_pitch_ = BOOT_INIT_PITCH_DEG;
 
     // Al empezar a escucharte, te mira (de frente y un poco hacia arriba)
     void FollowState() {
@@ -832,9 +862,21 @@ protected:
 class Ft6336 : public SafeI2c {
 public:
     explicit Ft6336(i2c_master_bus_handle_t bus) : SafeI2c(bus, 0x38) {}
+    using SafeI2c::Read;
     int Touches() {
         uint8_t b = 0;
         return Read(0x02, &b, 1) ? (b & 0x0F) : 0;
+    }
+    // Número de dedos y posición del primero (en píxeles de la pantalla)
+    int Read(int& x, int& y) {
+        uint8_t b[5] = {};
+        if (!SafeI2c::Read(0x02, b, 5)) return 0;
+        const int n = b[0] & 0x0F;
+        if (n > 0) {
+            x = ((b[1] & 0x0F) << 8) | b[2];
+            y = ((b[3] & 0x0F) << 8) | b[4];
+        }
+        return n > 2 ? 0 : n;  // 0x0F = sin dato válido
     }
 };
 
@@ -1005,6 +1047,7 @@ private:
     AgendaScreen* agenda_screen_ = nullptr;
     ExpertAi* expert_ai_ = nullptr;
     CarScreen* car_screen_ = nullptr;
+    WatchFace* watch_face_ = nullptr;
     NavScreen* nav_screen_ = nullptr;
     PowerSaveTimer* power_save_timer_;
 
@@ -1519,6 +1562,31 @@ private:
         }
         display_ = new JarvisDisplay(panel_io, panel, DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X,
                                      DISPLAY_OFFSET_Y, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
+        // Estilo Instinct: todo lo que se envía a la pantalla pasa a blanco y negro (escala de grises).
+        // Solo toca los píxeles que cambian, así que cuesta muy poco.
+        if (lvgl_port_lock(0)) {
+            lv_display_add_event_cb(lv_display_get_default(), &MonoFilter, LV_EVENT_FLUSH_START, nullptr);
+            lvgl_port_unlock();
+        }
+    }
+
+    static void MonoFilter(lv_event_t* e) {
+        auto* area = static_cast<lv_area_t*>(lv_event_get_param(e));
+        auto* disp = static_cast<lv_display_t*>(lv_event_get_current_target(e));
+        lv_draw_buf_t* buf = lv_display_get_buf_active(disp);
+        if (area == nullptr || buf == nullptr || buf->data == nullptr) return;
+        uint16_t* px = reinterpret_cast<uint16_t*>(buf->data);
+        const uint32_t count = lv_area_get_size(area);
+        const bool swapped = lv_display_get_color_format(disp) == LV_COLOR_FORMAT_RGB565_SWAPPED;
+        for (uint32_t i = 0; i < count; ++i) {
+            uint32_t c = px[i];
+            if (swapped) c = ((c & 0xFF) << 8) | (c >> 8);
+            // Luminancia con 6 bits: R y B tienen 5 bits, G tiene 6
+            const uint32_t y = ((c >> 11) * 2 * 77 + ((c >> 5) & 0x3F) * 150 + (c & 0x1F) * 2 * 29) >> 8;
+            uint32_t g = ((y >> 1) << 11) | (y << 5) | (y >> 1);
+            if (swapped) g = ((g & 0xFF) << 8) | (g >> 8);
+            px[i] = static_cast<uint16_t>(g);
+        }
     }
 
      void InitializeCamera() {
@@ -1580,41 +1648,65 @@ public:
     // Lo mismo que lleva el Jarvis del SparkBot: modo noche, estudio, tiempo, alarmas, agenda,
     // compañero (nivel, racha, memoria), experto (Gemini) y navegador
     // Toque corto en la pantalla: empezar/parar de hablar. Mantener el dedo: caricia.
+    // Táctil: toque = hablar, mantener = caricia (y a los 3 s, corazones), deslizar en horizontal =
+    // esfera de reloj, mantener 6 s = medidor de rendimiento. En el Pomodoro, tocar pausa o sigue.
     void PollTouch() {
         static bool down = false;
         static int64_t start_ms = 0;
-        static bool petted = false;
-        static bool loved = false;
+        static bool petted = false, loved = false, hud = false, moved = false;
+        static int x0 = 0, y0 = 0, lx = 0, ly = 0;
         const int64_t now = esp_timer_get_time() / 1000;
-        const int n = touch_->Touches();
+        int x = lx, y = ly;
+        const int n = touch_->Read(x, y);
         if (n > 0 && !down) {
             down = true;
             start_ms = now;
-            petted = false;
-            loved = false;
+            petted = loved = hud = moved = false;
+            x0 = lx = x;
+            y0 = ly = y;
+            if (watch_face_ != nullptr) watch_face_->NoteActivity();
             // Si suena la alarma, tocar la pantalla la apaga (y da los buenos días)
             if (alarm_screen_ != nullptr && alarm_screen_->IsRinging()) {
-                petted = true;  // que este toque no haga nada más
-                loved = true;
+                petted = loved = hud = true;  // que este toque no haga nada más
                 Application::GetInstance().Schedule([this]() { alarm_screen_->Dismiss(true); });
+            }
+            return;
+        }
+        if (n > 0 && down) {
+            lx = x;
+            ly = y;
+            if (std::abs(x - x0) > 24 || std::abs(y - y0) > 24) moved = true;
+            if (moved) return;  // arrastrando: no es caricia
+            const int64_t held = now - start_ms;
+            if (!petted && held > 700) {
+                petted = true;
+                Pet();
+            } else if (petted && !loved && held > 2800) {
+                loved = true;
+                Pet(true);
+            } else if (loved && !hud && held > 6000) {
+                hud = true;
+                PerfHud::Toggle();
+            }
+            return;
+        }
+        if (n == 0 && down) {
+            down = false;
+            const int dx = lx - x0, dy = ly - y0;
+            if (moved) {
+                if (std::abs(dx) > 60 && std::abs(dx) > std::abs(dy) && watch_face_ != nullptr) {
+                    watch_face_->Toggle();
+                }
                 return;
             }
-        } else if (n > 0 && down && !petted && now - start_ms > 700) {
-            petted = true;
-            Pet();
-        } else if (n > 0 && down && petted && !loved && now - start_ms > 2800) {
-            loved = true;
-            Pet(true);
-        } else if (n == 0 && down) {
-            down = false;
-            if (!petted && now - start_ms < 500) {
-                auto& app = Application::GetInstance();
-                if (app.GetDeviceState() == kDeviceStateStarting) {
-                    EnterWifiConfigMode();
-                    return;
-                }
-                app.ToggleChatState();
+            if (petted || now - start_ms >= 500) return;
+            auto& app = Application::GetInstance();
+            if (app.GetDeviceState() == kDeviceStateStarting) {
+                EnterWifiConfigMode();
+                return;
             }
+            if (study_screens_ != nullptr && study_screens_->HandleTap()) return;
+            app.ToggleChatState();
         }
     }
 
@@ -1705,8 +1797,11 @@ public:
     }
 
     void InitializeJarvis() {
+        // Medidor de rendimiento: oculto (se enseña manteniendo el dedo 6 s); visible en la de diagnóstico
 #ifdef JARVIS_DIAG
-        PerfHud::Start();  // versión de diagnóstico: medidor de RAM, CPU, fps y wifi arriba
+        PerfHud::Start(true);
+#else
+        PerfHud::Start(false);
 #endif
         led_ring_ = new LedRing(py32_);
         InitializeTouch();
@@ -1736,6 +1831,34 @@ public:
         }
         car_screen_->RegisterTools();
         car_screen_->StartBluetooth();
+
+        // Esfera de reloj estilo Instinct (aparece sola tras 45 s sin hablar, o deslizando el dedo)
+        watch_face_ = new WatchFace(display_);
+        watch_face_->alarm_cell = [this]() { return WatchFace::Cell{"ALARMA", alarm_screen_->NextAlarm()}; };
+        watch_face_->event_cell = [this]() {
+            std::string when, title;
+            if (!agenda_screen_->NextEvent(when, title)) return WatchFace::Cell{"PR\u00D3XIMO", ""};
+            for (auto& c : title) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
+            if (title.size() > 10) title.resize(10);
+            return WatchFace::Cell{title, when};
+        };
+        watch_face_->exam_cell = [this]() {
+            std::string subject;
+            const int days = study_screens_->NextExamDays(subject);
+            if (days < 0) return WatchFace::Cell{"EXAMEN", ""};
+            return WatchFace::Cell{"EXAMEN", days == 0 ? std::string("HOY") : std::to_string(days) + " D"};
+        };
+        watch_face_->weather = [this](int& temperature, std::string& place) {
+            return weather_screen_->Cached(temperature, place);
+        };
+        watch_face_->Start();
+        weather_screen_->StartAutoRefresh();
+
+        // Consultas lentas a internet en su propia tarea: el robot no se congela mientras espera
+        auto& mcp = McpServer::GetInstance();
+        mcp.MarkBackground("self.ai.ask_expert");
+        mcp.MarkBackground("self.weather");
+        mcp.MarkBackground("self.weather.show");
     }
 
     // Was NoLed from the base class until now, so every OnStateChanged() upstream makes went

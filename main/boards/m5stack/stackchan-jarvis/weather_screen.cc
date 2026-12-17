@@ -10,6 +10,9 @@
 
 #include <cJSON.h>
 #include <esp_log.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #include <algorithm>
 #include <cmath>
@@ -382,6 +385,12 @@ void WeatherScreen::BuildIcon(int code, bool is_day) {
 }
 
 void WeatherScreen::Show(const Report& report) {
+    if (report.day_name.empty()) {
+        std::lock_guard<std::mutex> guard(cache_mutex_);
+        cache_ok_ = true;
+        cache_temp_ = report.temperature;
+        cache_place_ = report.place;
+    }
     DisplayLockGuard lock(display_);
     Build();
     BuildIcon(report.code, report.is_day);
@@ -522,4 +531,48 @@ void WeatherScreen::RegisterTools() {
         });
 
     ESP_LOGI(TAG, "Herramientas del tiempo registradas");
+}
+
+bool WeatherScreen::Cached(int& temperature, std::string& place) {
+    std::lock_guard<std::mutex> guard(cache_mutex_);
+    if (!cache_ok_) return false;
+    temperature = cache_temp_;
+    place = cache_place_;
+    return true;
+}
+
+// Cada 30 min pide el tiempo de casa (si está guardada) sin enseñar nada. La tarea solo existe
+// mientras consulta, para no tener su pila ocupando RAM interna todo el rato.
+void WeatherScreen::StartAutoRefresh() {
+    auto spawn = [](void* arg) {
+        xTaskCreate(
+            [](void* arg) {
+                auto* self = static_cast<WeatherScreen*>(arg);
+                Settings settings("weather", false);
+                Place place;
+                place.name = settings.GetString("name", "");
+                if (!place.name.empty()) {
+                    place.latitude = std::strtod(settings.GetString("lat", "0").c_str(), nullptr);
+                    place.longitude = std::strtod(settings.GetString("lon", "0").c_str(), nullptr);
+                    auto report = self->Fetch(place, 0);
+                    if (report) {
+                        std::lock_guard<std::mutex> guard(self->cache_mutex_);
+                        self->cache_ok_ = true;
+                        self->cache_temp_ = report->temperature;
+                        self->cache_place_ = report->place;
+                    }
+                }
+                vTaskDelete(nullptr);
+            },
+            "weather_bg", 8192, arg, 1, nullptr);
+    };
+    esp_timer_create_args_t args = {};
+    args.callback = spawn;
+    args.arg = this;
+    args.name = "weather_first";
+    esp_timer_handle_t first = nullptr;
+    if (esp_timer_create(&args, &first) == ESP_OK) esp_timer_start_once(first, 25 * 1000000ULL);
+    args.name = "weather_every";
+    esp_timer_handle_t every = nullptr;
+    if (esp_timer_create(&args, &every) == ESP_OK) esp_timer_start_periodic(every, 30ULL * 60 * 1000000ULL);
 }

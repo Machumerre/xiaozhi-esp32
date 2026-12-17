@@ -640,3 +640,27 @@ void StudyScreens::RegisterTools() {
 
     ESP_LOGI(TAG, "Herramientas de estudio registradas");
 }
+
+int StudyScreens::NextExamDays(std::string& subject) {
+    int64_t today = 0;
+    if (!TodayDays(today)) return -1;
+    int64_t best = -1;
+    for (const auto& exam : LoadExams()) {
+        const int64_t days = DaysFromCivil(exam.year, exam.month, exam.day) - today;
+        if (days >= 0 && (best < 0 || days < best)) {
+            best = days;
+            subject = exam.subject;
+        }
+    }
+    return static_cast<int>(std::min<int64_t>(best, 999));
+}
+
+bool StudyScreens::HandleTap() {
+    if (pomo_root_ == nullptr || lv_obj_has_flag(pomo_root_, LV_OBJ_FLAG_HIDDEN)) return false;
+    {
+        std::lock_guard<std::mutex> guard(mutex_);
+        if (phase_ == Phase::kOff) return false;
+    }
+    TogglePause();
+    return true;
+}

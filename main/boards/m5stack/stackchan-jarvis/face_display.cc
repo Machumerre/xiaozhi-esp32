@@ -34,8 +34,6 @@ LV_FONT_DECLARE(font_console_40);
 namespace {
 
 constexpr uint32_t kCyan = 0x5FE3FF;
-constexpr uint32_t kListen = 0x4DFFA0;
-constexpr uint32_t kBusy = 0xFFB300;
 constexpr int kEyeGap = 44;     // distancia del centro a cada ojo
 constexpr int kEyeY = -10;      // ojos un poco por encima del centro (deja sitio al reloj)
 constexpr int kMouthY = 44;     // boca debajo de los ojos
@@ -226,9 +224,7 @@ void SparkBotDisplay::BuildFace() {
 uint32_t SparkBotDisplay::Dim() const { return aurora_ != nullptr ? 0xD6DAF0 : kit::kHudDim; }
 
 void SparkBotDisplay::BuildAurora() {
-#ifdef JARVIS_NO_AURORA
-    return;  // versión ligera: cara clásica
-#endif
+    return;  // Estilo Instinct (blanco y negro): sin fondo Aurora, que era lo que más CPU gastaba
     if (aurora_ != nullptr || width_ != AuroraFace::kW || height_ != AuroraFace::kH) {
         return;
     }
@@ -1015,11 +1011,17 @@ void SparkBotDisplay::OnTimer() {
     const DeviceState state = Application::GetInstance().GetDeviceState();
     const bool listening = state == kDeviceStateListening;
     const bool speaking = state == kDeviceStateSpeaking;
-    const bool busy = state == kDeviceStateConnecting || state == kDeviceStateStarting ||
-                      state == kDeviceStateActivating || state == kDeviceStateUpgrading;
-    RenderAurora(listening, speaking, busy);
-
     UpdateNight(static_cast<int>(state));
+
+    // Si hay una pantalla completa encima (esfera, Pomodoro, coche...), la cara no se anima: no se ve
+    lv_obj_t* top = lv_layer_top();
+    for (uint32_t i = 0; i < lv_obj_get_child_count(top); ++i) {
+        lv_obj_t* child = lv_obj_get_child(top, i);
+        if (!lv_obj_has_flag(child, LV_OBJ_FLAG_HIDDEN) && lv_obj_get_width(child) >= width_ &&
+            lv_obj_get_height(child) >= height_) {
+            return;
+        }
+    }
 
     // Pensando: desde que entiende tu frase hasta que empieza a hablar (o conectando)
     if (state == kDeviceStateIdle || speaking || (thinking_ && lv_tick_elaps(think_start_ms_) > 30000)) {
@@ -1029,7 +1031,7 @@ void SparkBotDisplay::OnTimer() {
     if (want_thinking != think_visible_) {
         ShowThinking(want_thinking);
     }
-    UpdateClock(state == kDeviceStateIdle && !want_thinking);
+    UpdateClock(false);  // la hora va en la esfera de reloj
     // Ojo: mientras arranca, la placa aún se está creando y no se le puede preguntar nada
     const bool board_ready = state != kDeviceStateUnknown && state != kDeviceStateStarting;
     if (board_ready && ticks_ % 50 == 1) {
@@ -1042,7 +1044,8 @@ void SparkBotDisplay::OnTimer() {
     }
 
     // Color: verde cuando te escucha, ámbar cuando está ocupado, y si no el de la emoción
-    uint32_t color = listening ? kListen : (busy ? kBusy : emotion_color_);
+    // Blanco siempre (estilo Instinct); el estado lo dicen las luces del robot
+    uint32_t color = 0xF2F2EE;
     if (color != last_color_) {
         for (int i = 0; i < 2; ++i) {
             lv_obj_set_style_bg_color(eye_[i], lv_color_hex(color), 0);
@@ -1111,7 +1114,7 @@ void SparkBotDisplay::OnTimer() {
 
     // Boca: barras que se mueven mientras habla
     if (speaking) {
-        if (ticks_ % 2 == 0) {
+        if (ticks_ % 3 == 0) {
             for (int i = 0; i < 7; ++i) {
                 lv_obj_remove_flag(mouth_[i], LV_OBJ_FLAG_HIDDEN);
                 lv_obj_set_height(mouth_[i], static_cast<int32_t>(RandomRange(4, 22)));

@@ -7,6 +7,7 @@
 #include <lvgl.h>
 
 #include <expected>
+#include <mutex>
 #include <string>
 
 class Display;
@@ -15,8 +16,16 @@ class WeatherScreen {
 public:
     explicit WeatherScreen(Display* display);
     void RegisterTools();
+    // Último tiempo conocido de casa (para la esfera); se refresca solo cada 30 min en segundo plano
+    bool Cached(int& temperature, std::string& place);
+    void StartAutoRefresh();
 
 private:
+    std::mutex cache_mutex_;
+    bool cache_ok_ = false;
+    int cache_temp_ = 0;
+    std::string cache_place_;
+
     struct Place {
         std::string name;
         double latitude = 0;

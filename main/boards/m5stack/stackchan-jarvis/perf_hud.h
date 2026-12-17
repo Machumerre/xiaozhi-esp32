@@ -9,7 +9,8 @@
 
 class PerfHud {
 public:
-    static void Start();  // llamar con la pantalla ya creada (toma el bloqueo de LVGL él solo)
+    static void Start(bool visible);  // llamar con la pantalla ya creada (toma el bloqueo de LVGL él solo)
+    static void Toggle();             // enseñar / ocultar (desde cualquier tarea)
 };
 
 #endif  // PERF_HUD_H

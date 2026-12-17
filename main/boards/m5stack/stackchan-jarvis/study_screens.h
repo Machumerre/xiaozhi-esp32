@@ -17,6 +17,8 @@ class StudyScreens {
 public:
     explicit StudyScreens(Display* display);
     void RegisterTools();
+    int NextExamDays(std::string& subject);  // -1 si no hay exámenes
+    bool HandleTap();                        // tocar la pantalla del Pomodoro: pausa / sigue
 
 private:
     enum class Phase { kOff, kStudy, kBreak };

@@ -20,6 +20,7 @@ public:
     bool IsRinging();
     // Para la alarma; si briefing es true, pide a la IA el resumen del día
     void Dismiss(bool briefing);
+    std::string NextAlarm();  // "07:30" de la próxima alarma, o "" si no hay (para la esfera)
 
 private:
     struct Alarm {

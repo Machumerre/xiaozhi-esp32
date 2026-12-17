@@ -10,6 +10,7 @@
 #include <string_view>
 #include <type_traits>
 #include <variant>
+#include <set>
 #include <vector>
 
 #include <esp_system.h>
@@ -453,6 +454,10 @@ public:
 
 class McpServer {
 public:
+    // Herramientas lentas (consultas a internet): se ejecutan en una tarea aparte en vez de en el
+    // bucle principal, para que el robot no se congele mientras esperan la respuesta.
+    void MarkBackground(const std::string& tool_name) { background_tools_.insert(tool_name); }
+
     using ResponseSender = std::function<void(const std::string&)>;
     static McpServer& GetInstance() {
         static McpServer instance;
@@ -478,6 +483,7 @@ public:
     void ParseMessage(const std::string& message, ResponseSender response_sender = nullptr);
 
 private:
+    std::set<std::string> background_tools_;
     McpServer();
     ~McpServer();
 

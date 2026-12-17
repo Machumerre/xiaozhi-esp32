@@ -17,9 +17,9 @@ LV_FONT_DECLARE(font_mono_80);  // negrita, solo cifras
 
 namespace kit {
 
-constexpr uint32_t kHudCyan = 0x5FE3FF;
-constexpr uint32_t kHudDim = 0x4A7A88;
-constexpr uint32_t kHudLine = 0x1E4A56;
+constexpr uint32_t kHudCyan = 0xF2F2EE;  // estilo Instinct: blanco
+constexpr uint32_t kHudDim = 0x8A8A86;
+constexpr uint32_t kHudLine = 0x3A3A38;
 constexpr uint32_t kWhite = 0xFFFFFF;
 
 inline lv_obj_t* Box(lv_obj_t* parent, int x, int y, int w, int h, int radius, uint32_t color) {
