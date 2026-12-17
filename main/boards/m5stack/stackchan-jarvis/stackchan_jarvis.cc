@@ -512,9 +512,14 @@ public:
     // Jarvis: aro de LEDs de la base. El PY32 tiene su propio motor WS2812: se escribe el color
     // de cada LED en su RAM (RGB565, little endian) y se le pide que lo saque (bit 6 de LED_CFG).
     static constexpr uint8_t LED_DATA_PIN = 13;
+    // Igual que el firmware oficial de M5Stack: salida con pull-up y push-pull, 12 LED, y 200 ms
+    // para que el PY32 prepare su motor de LED antes de recibir colores
     bool InitLeds() {
         bool ok = SetDirection(LED_DATA_PIN, true);
+        ok = SetPullMode(LED_DATA_PIN, true) && ok;
         ok = SetDriveMode(LED_DATA_PIN, false) && ok;
+        ok = SafeWriteReg(REG_LED_CFG, 12) && ok;
+        vTaskDelay(pdMS_TO_TICKS(200));
         return ok;
     }
     bool SetLeds(const uint16_t* rgb565, uint8_t count) {
@@ -904,10 +909,15 @@ private:
 };
 
 // Aro de 12 LEDs de la base: color según lo que hace Jarvis
+// Aro de 12 LED de la base: dos tiras de 6 (0-5 y 6-11), que se animan en espejo.
+// Secuencias: encendido (barrido que se llena), conectando (persecución), escuchando (azul que
+// respira), pensando (escáner violeta de ida y vuelta), hablando (vúmetro cian), caricia (rosa),
+// baile (arcoíris), avisos (destello), alarma (naranja) y noche (apagado).
 class LedRing {
 public:
     static constexpr int kCount = 12;
-    enum class Mode { kAuto, kPet, kDance, kFlash };
+    static constexpr int kSide = 6;
+    enum class Mode { kAuto, kPet, kDance, kFlash, kBoot, kThink };
 
     explicit LedRing(Py32IoExpander* py32) : py32_(py32) {
         if (py32_ == nullptr || !py32_->InitLeds()) {
@@ -915,15 +925,20 @@ public:
             ESP_LOGW("Jarvis", "LED ring unavailable");
             return;
         }
+        mode_until_ms_ = Now() + 1800;
+        mode_ = Mode::kBoot;
         xTaskCreate([](void* arg) { static_cast<LedRing*>(arg)->Run(); }, "led_ring", 3072, this, 2, nullptr);
     }
     void Pet() { mode_until_ms_ = Now() + 2500; mode_ = Mode::kPet; }
     void Dance(uint32_t ms) { mode_until_ms_ = Now() + ms; mode_ = Mode::kDance; }
     void Flash(uint32_t rgb, uint32_t ms) { flash_rgb_ = rgb; mode_until_ms_ = Now() + ms; mode_ = Mode::kFlash; }
+    void Think(uint32_t ms) {
+        if (mode_ == Mode::kAuto || mode_ == Mode::kThink) { mode_until_ms_ = Now() + ms; mode_ = Mode::kThink; }
+    }
     void SetEnabled(bool on) { enabled_ = on; }
     bool enabled() const { return enabled_; }
-    std::function<int()> turn_alert;  // giro cercano en el modo coche: parpadeo ámbar
-    std::function<bool()> alarm_ringing;  // si suena una alarma, los LED hacen de amanecer aunque sea de noche
+    std::function<int()> turn_alert;      // giro cercano en el modo coche
+    std::function<bool()> alarm_ringing;  // alarma sonando: naranja aunque sea de noche
 
 private:
     Py32IoExpander* py32_;
@@ -931,19 +946,72 @@ private:
     std::atomic<uint32_t> mode_until_ms_{0};
     std::atomic<bool> enabled_{true};
     std::atomic<uint32_t> flash_rgb_{0};
+    float level_[kSide] = {};  // vúmetro suavizado
 
     static uint32_t Now() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
     static uint16_t Rgb(int r, int g, int b) {
         r = r < 0 ? 0 : (r > 255 ? 255 : r); g = g < 0 ? 0 : (g > 255 ? 255 : g); b = b < 0 ? 0 : (b > 255 ? 255 : b);
         return static_cast<uint16_t>(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
     }
-    static uint16_t Scale(int r, int g, int b, float k) { return Rgb((int)(r * k), (int)(g * k), (int)(b * k)); }
+    static uint16_t Scale(int r, int g, int b, float k) {
+        k = k < 0 ? 0 : (k > 1 ? 1 : k);
+        return Rgb((int)(r * k), (int)(g * k), (int)(b * k));
+    }
     static uint16_t Hue(float h, float k) {
         h = h - (int)h; float x = h * 6; int i = (int)x; float f = x - i;
         float r = 0, g = 0, b = 0;
         switch (i % 6) { case 0: r = 1; g = f; break; case 1: r = 1 - f; g = 1; break; case 2: g = 1; b = f; break;
                          case 3: g = 1 - f; b = 1; break; case 4: r = f; b = 1; break; default: r = 1; b = 1 - f; }
         return Rgb((int)(r * 255 * k), (int)(g * 255 * k), (int)(b * 255 * k));
+    }
+
+    // Color del LED p (0..5) de una tira en el instante t
+    uint16_t Pixel(int p, float t, DeviceState state, bool night) {
+        const Mode mode = mode_;
+        if (!enabled_) return 0;
+        if (alarm_ringing && alarm_ringing()) return ((int)(t * 2) % 2) ? Scale(255, 120, 30, 0.9f) : Scale(255, 60, 20, 0.2f);
+        if (turn_alert && turn_alert() > 0) {
+            const float speed = turn_alert() > 1 ? 8.0f : 3.0f;
+            return ((int)(t * speed) % 2) ? Scale(255, 150, 30, 0.8f) : 0;
+        }
+        if (mode == Mode::kBoot) {
+            // Se llena desde un extremo con blanco y se vuelve cian
+            const float k = 1.0f - (mode_until_ms_ - Now()) / 1800.0f;  // 0 -> 1
+            const float lit = k * 1.6f * kSide;
+            if (p > lit) return 0;
+            const float head = lit - p;
+            return head < 1.2f ? Rgb(255, 255, 255) : Scale(95, 227, 255, 0.55f);
+        }
+        if (mode == Mode::kFlash) {
+            const uint32_t rgb = flash_rgb_;
+            return Scale((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 0.25f + 0.6f * fabsf(sinf(t * 6)));
+        }
+        if (mode == Mode::kDance) return Hue(t * 0.6f + p / (float)kSide, 0.7f);
+        if (mode == Mode::kPet) return Scale(255, 70, 150, 0.4f + 0.3f * sinf(t * 6));
+        if (mode == Mode::kThink) {
+            // Escáner violeta de ida y vuelta (como "pensando")
+            const float pos = (sinf(t * 4.0f) * 0.5f + 0.5f) * (kSide - 1);
+            const float d = fabsf(p - pos);
+            return Scale(170, 90, 255, d < 0.6f ? 0.9f : (d < 1.6f ? 0.3f : 0.04f));
+        }
+        switch (state) {
+            case kDeviceStateStarting:
+            case kDeviceStateConnecting:
+            case kDeviceStateActivating: {
+                const int head = (int)(t * 10) % kSide;  // persecución
+                return p == head ? Rgb(200, 140, 255) : (p == (head + kSide - 1) % kSide ? Rgb(60, 40, 90) : Rgb(6, 3, 10));
+            }
+            case kDeviceStateWifiConfiguring:
+                return Scale(255, 170, 40, 0.3f + 0.25f * sinf(t * 3));
+            case kDeviceStateListening:
+                return Scale(40, 130, 255, 0.45f + 0.25f * sinf(t * 4));  // azul que respira: te escucha
+            case kDeviceStateSpeaking:
+                return 0;  // lo pinta el vúmetro en Run()
+            default:
+                break;
+        }
+        if (night) return 0;
+        return Scale(95, 227, 255, 0.05f + 0.06f * (0.5f + 0.5f * sinf(t * 1.2f + p * 0.5f)));  // reposo suave
     }
 
     void Run() {
@@ -953,37 +1021,38 @@ private:
             const float t = Now() / 1000.0f;
             if (mode_ != Mode::kAuto && Now() > mode_until_ms_) mode_ = Mode::kAuto;
             const auto state = Application::GetInstance().GetDeviceState();
+            if (mode_ == Mode::kThink && state == kDeviceStateSpeaking) mode_ = Mode::kAuto;  // ya contesta
             time_t tt = time(nullptr);
             struct tm lt;
             localtime_r(&tt, &lt);
             const bool night = lt.tm_year > 100 && (lt.tm_hour >= 23 || lt.tm_hour < 8);
-            for (int i = 0; i < kCount; ++i) {
-                uint16_t c = 0;
-                if (!enabled_) c = 0;
-                else if (alarm_ringing && alarm_ringing()) c = ((int)(t * 2) % 2) ? Scale(255, 120, 30, 0.9f) : Scale(255, 60, 20, 0.25f);
-                else if (turn_alert && turn_alert() > 0) {
-                    const float speed = turn_alert() > 1 ? 8.0f : 3.0f;
-                    c = ((int)(t * speed) % 2) ? Scale(255, 150, 30, 0.8f) : 0;
+            const bool vu = state == kDeviceStateSpeaking && mode_ == Mode::kAuto && enabled_ &&
+                            !(turn_alert && turn_alert() > 0) && !(alarm_ringing && alarm_ringing());
+            if (vu) {
+                // Vúmetro: cada tira sube y baja como una barra de sonido, suavizado
+                const float target = 0.35f + 0.65f * fabsf(sinf(t * 7.3f) * sinf(t * 3.1f + 1.0f));
+                const float lit = target * kSide;
+                for (int p = 0; p < kSide; ++p) {
+                    const float want = p < lit ? 1.0f : 0.0f;
+                    level_[p] += (want - level_[p]) * (want > level_[p] ? 0.7f : 0.35f);
                 }
-                else if (mode_ == Mode::kFlash) {
-                    const uint32_t rgb = flash_rgb_;
-                    c = Scale((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 0.25f + 0.35f * fabsf(sinf(t * 6)));
+            }
+            for (int p = 0; p < kSide; ++p) {
+                uint16_t c;
+                if (vu) {
+                    const float k = level_[p];
+                    c = p >= kSide - 1 && k > 0.5f ? Scale(255, 255, 255, k) : Scale(60, 220, 255, 0.08f + 0.8f * k);
+                } else {
+                    c = Pixel(p, t, state, night);
                 }
-                else if (mode_ == Mode::kDance) c = Hue(t * 0.5f + i / (float)kCount, 0.6f);
-                else if (mode_ == Mode::kPet) c = Scale(255, 70, 150, 0.35f + 0.25f * sinf(t * 6));
-                else if (state == kDeviceStateListening) c = Scale(60, 140, 255, 0.35f + 0.2f * sinf(t * 5));
-                else if (state == kDeviceStateSpeaking) c = Scale(95, 227, 255, 0.2f + 0.4f * fabsf(sinf(t * 9 + i * 0.6f)));
-                else if (state == kDeviceStateConnecting) c = ((int)(t * 12) % kCount == i) ? Rgb(180, 120, 255) : Rgb(8, 4, 12);
-                else if (state == kDeviceStateWifiConfiguring) c = Scale(255, 170, 40, 0.3f + 0.2f * sinf(t * 3));
-                else if (night) c = 0;
-                else c = Scale(95, 227, 255, 0.04f + 0.05f * (0.5f + 0.5f * sinf(t * 1.3f + i * 0.4f)));
-                px[i] = c;
+                px[p] = c;
+                px[kSide + p] = c;  // la otra tira, en espejo
             }
             if (first || memcmp(px, last, sizeof(px)) != 0) {
                 if (py32_->SetLeds(px, kCount)) memcpy(last, px, sizeof(px));
                 first = false;
             }
-            vTaskDelay(pdMS_TO_TICKS(80));
+            vTaskDelay(pdMS_TO_TICKS(50));
         }
     }
 };
@@ -993,10 +1062,20 @@ class JarvisDisplay : public SparkBotDisplay {
 public:
     using SparkBotDisplay::SparkBotDisplay;
     NeckAnimator* animator = nullptr;
+    LedRing* leds = nullptr;
     bool SetEmotion(const char* emotion) override {
         bool ok = SparkBotDisplay::SetEmotion(emotion);
         if (animator != nullptr) animator->OnEmotion(emotion);
+        if (leds != nullptr && emotion != nullptr &&
+            (strcmp(emotion, "thinking") == 0 || strcmp(emotion, "confused") == 0)) {
+            leds->Think(4000);
+        }
         return ok;
+    }
+    // Cuando llega lo que has dicho (texto reconocido), Jarvis "piensa" hasta que empieza a hablar
+    void SetChatMessage(const char* role, const char* content) override {
+        SparkBotDisplay::SetChatMessage(role, content);
+        if (leds != nullptr && role != nullptr && strcmp(role, "user") == 0) leds->Think(8000);
     }
 };
 
@@ -1808,6 +1887,7 @@ public:
 #endif
 #ifndef JARVIS_NO_LEDS
         led_ring_ = new LedRing(py32_);
+        static_cast<JarvisDisplay*>(display_)->leds = led_ring_;
 #endif
         InitializeTouch();
         InitializeProximity();
