@@ -2,7 +2,6 @@ name: futbol-probe
 on:
   push:
     branches: [ci/sparkbot-es]
-    paths: ['.github/workflows/futbol-probe.yml']
 jobs:
   probe:
     runs-on: ubuntu-latest
