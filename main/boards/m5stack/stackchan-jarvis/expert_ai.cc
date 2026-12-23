@@ -35,6 +35,8 @@ std::string GeminiUrl(const char* model) {
 }
 constexpr char kGroqUrl[] = "https://api.groq.com/openai/v1/chat/completions";
 constexpr char kGroqModel[] = "openai/gpt-oss-120b";
+constexpr char kGroqWebModel[] = "groq/compound-mini";  // trae búsqueda web incluida
+constexpr int kWebTimeoutMs = 16000;
 constexpr size_t kMaxResponse = 64 * 1024;
 constexpr size_t kMaxAnswer = 2400;
 constexpr size_t kHistoryTurns = 6;              // turnos que recuerda en modo Gemini
@@ -75,14 +77,14 @@ std::string Trim(std::string text) {
 }  // namespace
 
 std::expected<ExpertAi::HttpReply, std::string> ExpertAi::Post(const std::string& url, const std::string& header,
-                                                              const std::string& header_value, const std::string& body) {
+                                                              const std::string& header_value, const std::string& body,
+                                                              int timeout_ms) {
     auto network = Board::GetInstance().GetNetwork();
     auto http = network ? network->CreateHttp(5) : nullptr;
     if (!http) {
         return std::unexpected(std::string("sin conexión a internet"));
     }
-    // Corto a propósito: la herramienta se ejecuta en el bucle principal del robot
-    http->SetTimeout(12000);
+    http->SetTimeout(timeout_ms);
     http->SetHeader("Content-Type", "application/json");
     if (!header.empty()) {
         http->SetHeader(header, header_value);
@@ -244,6 +246,106 @@ std::expected<std::string, std::string> ExpertAi::AskGroq(const std::string& key
         return std::unexpected(std::string("Groq no devolvió respuesta"));
     }
     return Trim(content->valuestring);
+}
+
+namespace {
+std::string GeminiText(const std::string& body) {
+    JsonPtr json(cJSON_Parse(body.c_str()));
+    const cJSON* candidates = json ? cJSON_GetObjectItem(json.get(), "candidates") : nullptr;
+    const cJSON* first = cJSON_GetArrayItem(candidates, 0);
+    const cJSON* content = first ? cJSON_GetObjectItem(first, "content") : nullptr;
+    const cJSON* parts = content ? cJSON_GetObjectItem(content, "parts") : nullptr;
+    std::string answer;
+    const cJSON* item = nullptr;
+    cJSON_ArrayForEach(item, parts) {
+        const cJSON* thought = cJSON_GetObjectItem(item, "thought");
+        const cJSON* text = cJSON_GetObjectItem(item, "text");
+        if (cJSON_IsTrue(thought) || !cJSON_IsString(text)) continue;
+        answer += text->valuestring;
+    }
+    return answer;
+}
+}  // namespace
+
+std::expected<std::string, std::string> ExpertAi::AskWeb(const std::string& system, const std::string& question) {
+    std::string errors;
+    const std::string gemini_key = Key("gemini_key", GEMINI_API_KEY);
+    if (!gemini_key.empty()) {
+        JsonPtr root(cJSON_CreateObject());
+        cJSON* sys = cJSON_AddObjectToObject(root.get(), "system_instruction");
+        cJSON* sys_parts = cJSON_AddArrayToObject(sys, "parts");
+        cJSON* sys_part = cJSON_CreateObject();
+        cJSON_AddStringToObject(sys_part, "text", system.c_str());
+        cJSON_AddItemToArray(sys_parts, sys_part);
+        cJSON* contents = cJSON_AddArrayToObject(root.get(), "contents");
+        cJSON* message = cJSON_CreateObject();
+        cJSON_AddStringToObject(message, "role", "user");
+        cJSON* parts = cJSON_AddArrayToObject(message, "parts");
+        cJSON* part = cJSON_CreateObject();
+        cJSON_AddStringToObject(part, "text", question.c_str());
+        cJSON_AddItemToArray(parts, part);
+        cJSON_AddItemToArray(contents, message);
+        cJSON* tools = cJSON_AddArrayToObject(root.get(), "tools");
+        cJSON* search = cJSON_CreateObject();
+        cJSON_AddObjectToObject(search, "google_search");
+        cJSON_AddItemToArray(tools, search);
+        cJSON* config = cJSON_AddObjectToObject(root.get(), "generationConfig");
+        cJSON_AddNumberToObject(config, "maxOutputTokens", 500);
+        const std::string body = Print(root.get());
+
+        // La búsqueda gratis funciona con los modelos 2.5; el último cae al alias "latest"
+        static constexpr const char* kWebModels[] = {"gemini-2.5-flash-lite", "gemini-2.5-flash",
+                                                     "gemini-flash-lite-latest"};
+        std::expected<HttpReply, std::string> response = std::unexpected(std::string("sin modelos"));
+        for (const char* model : kWebModels) {
+            const std::string url = GeminiUrl(model);
+            response = Post(url, "x-goog-api-key", gemini_key, body, kWebTimeoutMs);
+            if (response && (response->status == 401 || response->status == 403)) {
+                response = Post(url + "?key=" + gemini_key, "", "", body, kWebTimeoutMs);
+            }
+            const bool retry = response && (response->status >= 500 || response->status == 404 ||
+                                            response->status == 429);
+            if (!retry) break;
+            ESP_LOGW(TAG, "Búsqueda con %s no disponible (HTTP %d)", model, response->status);
+        }
+        if (response && response->status == 200) {
+            std::string answer = GeminiText(response->body);
+            if (!answer.empty()) return Trim(answer);
+            errors = "Gemini no devolvió respuesta";
+        } else {
+            errors = response ? Explain("Gemini", *response) : "Gemini: " + response.error();
+        }
+        ESP_LOGW(TAG, "%s", errors.c_str());
+    }
+    const std::string groq_key = Key("groq_key", GROQ_API_KEY);
+    if (!groq_key.empty()) {
+        JsonPtr root(cJSON_CreateObject());
+        cJSON_AddStringToObject(root.get(), "model", kGroqWebModel);
+        cJSON* messages = cJSON_AddArrayToObject(root.get(), "messages");
+        cJSON* sys = cJSON_CreateObject();
+        cJSON_AddStringToObject(sys, "role", "system");
+        cJSON_AddStringToObject(sys, "content", system.c_str());
+        cJSON_AddItemToArray(messages, sys);
+        cJSON* user = cJSON_CreateObject();
+        cJSON_AddStringToObject(user, "role", "user");
+        cJSON_AddStringToObject(user, "content", question.c_str());
+        cJSON_AddItemToArray(messages, user);
+        auto response = Post(kGroqUrl, "Authorization", "Bearer " + groq_key, Print(root.get()), kWebTimeoutMs);
+        if (response && response->status == 200) {
+            JsonPtr json(cJSON_Parse(response->body.c_str()));
+            const cJSON* choices = json ? cJSON_GetObjectItem(json.get(), "choices") : nullptr;
+            const cJSON* first = cJSON_GetArrayItem(choices, 0);
+            const cJSON* msg = first ? cJSON_GetObjectItem(first, "message") : nullptr;
+            const cJSON* content = msg ? cJSON_GetObjectItem(msg, "content") : nullptr;
+            if (cJSON_IsString(content) && content->valuestring[0] != '\0') return Trim(content->valuestring);
+            errors += std::string(errors.empty() ? "" : "; ") + "Groq no devolvió respuesta";
+        } else {
+            errors += (errors.empty() ? "" : "; ") +
+                      (response ? Explain("Groq", *response) : "Groq: " + response.error());
+        }
+    }
+    if (errors.empty()) errors = "no hay claves de Gemini ni de Groq";
+    return std::unexpected(errors);
 }
 
 void ExpertAi::RegisterTools() {

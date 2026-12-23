@@ -35,6 +35,7 @@
 #include "agenda_screen.h"
 #include "companion.h"
 #include "expert_ai.h"
+#include "futbol_screen.h"
 #include "nav_screen.h"
 #include "perf_hud.h"
 #include "watch_face.h"
@@ -1129,6 +1130,7 @@ private:
     CarScreen* car_screen_ = nullptr;
     WatchFace* watch_face_ = nullptr;
     NotesScreen* notes_screen_ = nullptr;
+    FutbolScreen* futbol_screen_ = nullptr;
     NavScreen* nav_screen_ = nullptr;
     PowerSaveTimer* power_save_timer_;
 
@@ -1795,6 +1797,7 @@ public:
                 return;
             }
             if (notes_screen_ != nullptr && notes_screen_->HandleTap()) return;  // notas: página siguiente
+            if (futbol_screen_ != nullptr && futbol_screen_->HandleTap()) return;
             if (study_screens_ != nullptr && study_screens_->HandleTap()) return;
             app.ToggleChatState();
         }
@@ -1916,6 +1919,8 @@ public:
         nav_screen_->RegisterTools();
         notes_screen_ = new NotesScreen(display_);
         notes_screen_->RegisterTools();
+        futbol_screen_ = new FutbolScreen(display_, expert_ai_);
+        futbol_screen_->RegisterTools();
 
         // Móvil por Bluetooth: Google Maps, música, notificaciones y modo coche
         car_screen_ = new CarScreen(display_);
@@ -1954,6 +1959,7 @@ public:
         mcp.MarkBackground("self.ai.ask_expert");
         mcp.MarkBackground("self.weather");
         mcp.MarkBackground("self.weather.show");
+        mcp.MarkBackground("self.futbol");
     }
 
     // Was NoLed from the base class until now, so every OnStateChanged() upstream makes went

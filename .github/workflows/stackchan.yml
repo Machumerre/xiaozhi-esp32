@@ -10,6 +10,38 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Comprueba desde internet las fuentes de fútbol que usa el robot (solo informativo)
+  futbol-probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: probe
+        continue-on-error: true
+        run: |
+          UA='Mozilla/5.0 (Jarvis StackChan)'
+          p() { echo; echo "===== $1"; curl -sS -L -A "$UA" --max-time 20 -o /tmp/r -w 'HTTP %{http_code} size %{size_download}\n' "$1"; head -c ${2:-400} /tmp/r; echo; }
+          D1=$(date -u -d '-12 days' +%Y%m%d); D2=$(date -u +%Y%m%d); D3=$(date -u -d '+16 days' +%Y%m%d)
+          p "https://site.api.espn.com/apis/site/v2/sports/soccer/esp.1/scoreboard?limit=100&dates=$D1-$D2" 200
+          python3 - <<'PY'
+          import json
+          d=json.load(open('/tmp/r'))
+          for e in d.get('events',[])[:12]:
+              c=e['competitions'][0]['competitors']; st=e['status']
+              print(e['date'], st['type']['state'], st['type'].get('shortDetail'), st.get('displayClock'), [(x['homeAway'],x['team'].get('shortDisplayName'),x.get('score')) for x in c])
+          PY
+          p "https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard?limit=100&dates=$D2-$D3" 200
+          python3 -c "import json;d=json.load(open('/tmp/r'));print(len(d.get('events',[])),'eventos')"
+          p 'https://site.api.espn.com/apis/v2/sports/soccer/esp.1/standings' 200
+          python3 - <<'PY'
+          import json
+          d=json.load(open('/tmp/r'))
+          st=d.get('standings') or d['children'][0]['standings']
+          for e in st['entries'][:4]:
+              print(e['team'].get('shortDisplayName'), {s['name']:s.get('value') for s in e['stats'] if s['name'] in ('rank','points','gamesPlayed','pointDifferential')})
+          PY
+          echo '===== ESPN ligas españolas'
+          curl -sS -A "$UA" 'https://site.api.espn.com/apis/site/v2/leagues/dropdown?sport=soccer&limit=1000' | python3 -c "import sys,json; d=json.load(sys.stdin); [print(l.get('slug'),'|',l.get('name')) for l in d.get('leagues',[]) if 'esp' in (l.get('slug') or '')]" || true
+          for s in esp.3 esp.primera_rfef; do p "https://site.api.espn.com/apis/site/v2/sports/soccer/$s/scoreboard" 150; done
+
   build:
     strategy:
       fail-fast: false

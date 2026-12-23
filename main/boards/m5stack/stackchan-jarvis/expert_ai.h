@@ -11,6 +11,9 @@
 class ExpertAi {
 public:
     void RegisterTools();
+    // Pregunta con búsqueda en internet (Gemini + Google; si falla, Groq con búsqueda web).
+    // Sin historial. Para datos de hoy: resultados, clasificaciones...
+    std::expected<std::string, std::string> AskWeb(const std::string& system, const std::string& question);
 
 private:
     struct HttpReply {
@@ -25,7 +28,8 @@ private:
     std::expected<std::string, std::string> AskGemini(const std::string& key, const std::string& question);
     std::expected<std::string, std::string> AskGroq(const std::string& key, const std::string& question);
     static std::expected<HttpReply, std::string> Post(const std::string& url, const std::string& header,
-                                                      const std::string& header_value, const std::string& body);
+                                                      const std::string& header_value, const std::string& body,
+                                                      int timeout_ms = 12000);
     static std::string Explain(const char* who, const HttpReply& reply);
 };
 
